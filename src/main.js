@@ -139,6 +139,9 @@ class AudioEngine {
 }
 
 const audioEngine = new AudioEngine();
+// Tauri v2 invoke detection
+const isTauri = !!(window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === 'function');
+const tauriInvoke = isTauri ? window.__TAURI__.core.invoke : null;
 
 // DOM refs
 let nInput, seedInput, startBtn, stopBtn, replaySelect, randomSeedBtn;
@@ -147,6 +150,7 @@ let lettersInput;
 let eyesBtn, earsBtn;
 let gridCells = [];
 let playViewBtn, scoresViewBtn, appEl;
+let stageEl, gridEl;
 let debugToggle, debugTableBody;
 
 // State
@@ -185,6 +189,9 @@ let state = {
     letters: 'CHKLQSRT', // default allowed letters
     // Debug
     debug: false,
+    // Rust engine integration
+    useRust: isTauri,
+    lastSnapshot: null,
 };
 
 function setRunning(running) {
@@ -216,23 +223,54 @@ function updateStatus() {
     scoreAudioEl.textContent = String(state.pointsAudio);
 }
 
-function scheduleTrialTick() {
+async function scheduleTrialTick() {
     const startTime = performance.now();
     const idx = state.trialIndex;
-    const visIdx = state.sequences.visual[idx];
-    const audIdx = state.sequences.audio[idx];
-    // onset
-    highlightCell(visIdx);
-    // Try to play letter sample; fallback handled inside
-    audioEngine.playLetterIndex(audIdx);
+    let visIdx, audIdx;
+    if (state.useRust) {
+        let snap = null;
+        try {
+            snap = await tauriInvoke('begin_trial');
+        } catch (e) {
+            console.error('begin_trial failed:', e);
+            // Fallback to JS engine for the rest of the run
+            state.useRust = false;
+            if (!state.sequences) {
+                state.sequences = generateRun(state.seed, RUN_LEN, state.letters.toLowerCase());
+            }
+        }
+        if (snap) {
+            state.lastSnapshot = snap;
+            visIdx = Number(snap.visual_index);
+            audIdx = Number(snap.audio_index);
+            highlightCell(visIdx);
+            audioEngine.playLetterIndex(audIdx);
+            // Non-fatal score refresh
+            try {
+                const scores = await tauriInvoke('get_scores');
+                state.pointsVisual = Number(scores.vp || 0);
+                state.pointsAudio = Number(scores.ap || 0);
+            } catch (e) {
+                console.warn('get_scores failed:', e);
+            }
+            updateStatus();
+            appendDebugRowFromSnapshot(snap);
+        }
+    }
+    if (!state.useRust) {
+        const vis = state.sequences.visual[idx];
+        const aud = state.sequences.audio[idx];
+        visIdx = vis; audIdx = aud;
+        highlightCell(visIdx);
+        audioEngine.playLetterIndex(audIdx);
+        appendDebugRow(idx, visIdx, audIdx);
+    }
     // allow responses in this window; reset per-trial credits
     state.visualCreditGiven = false;
     state.audioCreditGiven = false;
     state.pressedV = false;
     state.pressedA = false;
 
-    // Debug timeline append
-    appendDebugRow(idx, visIdx, audIdx);
 
     // turn off visual at ON_MS
     setTimeout(() => {
@@ -246,8 +284,8 @@ function scheduleTrialTick() {
 
 function nextTrial() {
     if (!state.running) return;
-    // Evaluate end of previous trial for correct no-op or misses
-    evaluateEndOfTrial();
+    // Evaluate end of previous trial (JS engine only; Rust handles this inside begin_trial)
+    if (!state.useRust) evaluateEndOfTrial();
     state.trialIndex++;
     if (state.trialIndex >= RUN_LEN) {
         finishRun();
@@ -257,41 +295,74 @@ function nextTrial() {
     scheduleTrialTick();
 }
 
-function finishRun() {
+async function finishRun() {
     setRunning(false);
     clearTimeout(state.timer);
     state.timer = null;
     clearHighlights();
-    // Save run to history
-    saveRunHistory({
-        seed: state.seed >>> 0,
-        n: state.n,
-        letters: state.letters,
-        // counts
-        v: state.scoreVisual,
-        a: state.scoreAudio,
-        // points
-        vp: state.pointsVisual,
-        ap: state.pointsAudio,
-        // errors and streaks
-        wrongV: state.wrongV,
-        wrongA: state.wrongA,
-        missV: state.missV,
-        missA: state.missA,
-        maxStreakV: state.maxStreakV,
-        maxStreakA: state.maxStreakA,
-        total: state.pointsVisual + state.pointsAudio,
-        ts: Date.now(),
-    });
+    if (state.useRust) {
+        try {
+            const summary = await tauriInvoke('finish_run');
+            saveRunHistory({
+                seed: state.seed >>> 0,
+                n: state.n,
+                letters: state.letters,
+                v: Number(summary.v || 0),
+                a: Number(summary.a || 0),
+                vp: Number(summary.vp || 0),
+                ap: Number(summary.ap || 0),
+                wrongV: Number(summary.wrong_v || 0),
+                wrongA: Number(summary.wrong_a || 0),
+                missV: Number(summary.miss_v || 0),
+                missA: Number(summary.miss_a || 0),
+                maxStreakV: Number(summary.max_streak_v || 0),
+                maxStreakA: Number(summary.max_streak_a || 0),
+                total: Number(summary.total || 0),
+                ts: Date.now(),
+            });
+        } catch (e) {
+            console.error('finish_run failed:', e);
+        }
+    } else {
+        // Save run to history (JS engine)
+        saveRunHistory({
+            seed: state.seed >>> 0,
+            n: state.n,
+            letters: state.letters,
+            v: state.scoreVisual,
+            a: state.scoreAudio,
+            vp: state.pointsVisual,
+            ap: state.pointsAudio,
+            wrongV: state.wrongV,
+            wrongA: state.wrongA,
+            missV: state.missV,
+            missA: state.missA,
+            maxStreakV: state.maxStreakV,
+            maxStreakA: state.maxStreakA,
+            total: state.pointsVisual + state.pointsAudio,
+            ts: Date.now(),
+        });
+    }
     refreshReplaySelect();
     renderScoreboard();
 }
 
-function startRun(withSeed, withN) {
+async function startRun(withSeed, withN) {
     if (state.running) return;
     state.n = Math.max(1, Math.min(8, Number(withN) || 2));
     state.seed = toSeed32(withSeed);
-    state.sequences = generateRun(state.seed, RUN_LEN, state.letters.toLowerCase());
+    if (!state.useRust) {
+        state.sequences = generateRun(state.seed, RUN_LEN, state.letters.toLowerCase());
+    } else {
+        try {
+            await tauriInvoke('start_run', { cfg: { n: state.n, seed: state.seed >>> 0, letters: state.letters, length: RUN_LEN } });
+        } catch (e) {
+            console.error('start_run failed:', e);
+            // fallback to JS engine
+            state.useRust = false;
+            state.sequences = generateRun(state.seed, RUN_LEN, state.letters.toLowerCase());
+        }
+    }
     state.trialIndex = -1;
     state.scoreVisual = 0;
     state.scoreAudio = 0;
@@ -320,6 +391,10 @@ function stopRun() {
     clearTimeout(state.timer);
     state.timer = null;
     clearHighlights();
+    if (state.useRust) {
+        // Treat stop as finish to properly snapshot and reset Rust engine
+        tauriInvoke('finish_run').catch(() => { });
+    }
 }
 
 function isMatch(streamArr, index, n) {
@@ -373,7 +448,7 @@ function evaluateEndOfTrial() {
     }
 }
 
-function handleResponse(stream) {
+async function handleResponse(stream) {
     if (!state.running) return;
     // Only within current trial window; since trials are timer-driven, we accept at any time during TRIAL_MS
     const i = state.trialIndex;
@@ -382,41 +457,59 @@ function handleResponse(stream) {
     if (stream === 'visual') {
         if (state.visualCreditGiven) return;
         state.pressedV = true;
-        const match = isMatch(state.sequences.visual, i, state.n);
-        correct = match;
-        if (match) {
-            state.scoreVisual += 1;
-            state.streakV = (state.streakV || 0) + 1;
-            state.maxStreakV = Math.max(state.maxStreakV, state.streakV);
-            state.pointsVisual += pointsForStreak(state.streakV);
+        if (state.useRust) {
+            const snap = state.lastSnapshot || {};
+            correct = !!snap.v_match;
+            try { await tauriInvoke('press', { stream: 'visual' }); } catch { }
+            try {
+                const sc = await tauriInvoke('get_scores');
+                state.pointsVisual = Number(sc.vp || 0);
+                state.pointsAudio = Number(sc.ap || 0);
+            } catch { }
         } else {
-            // wrong selection (pressed when no match)
-            state.wrongV += 1;
-            state.streakV = 0;
+            const match = isMatch(state.sequences.visual, i, state.n);
+            correct = match;
+            if (match) {
+                state.scoreVisual += 1;
+                state.streakV = (state.streakV || 0) + 1;
+                state.maxStreakV = Math.max(state.maxStreakV, state.streakV);
+                state.pointsVisual += pointsForStreak(state.streakV);
+            } else {
+                state.wrongV += 1;
+                state.streakV = 0;
+            }
         }
         state.visualCreditGiven = true;
-        // Visual feedback: flash the visual cell and the Eyes button
-        const visIdx = state.sequences.visual[i];
+        const visIdx = state.useRust && state.lastSnapshot ? Number(state.lastSnapshot.visual_index) : state.sequences.visual[i];
         const cell = gridCells[visIdx];
         if (cell) flashElement(cell, correct ? 'cell-flash-success' : 'cell-flash-error');
         if (eyesBtn) flashElement(eyesBtn, correct ? 'flash-success' : 'flash-error');
     } else if (stream === 'audio') {
         if (state.audioCreditGiven) return;
         state.pressedA = true;
-        const match = isMatch(state.sequences.audio, i, state.n);
-        correct = match;
-        if (match) {
-            state.scoreAudio += 1;
-            state.streakA = (state.streakA || 0) + 1;
-            state.maxStreakA = Math.max(state.maxStreakA, state.streakA);
-            state.pointsAudio += pointsForStreak(state.streakA);
+        if (state.useRust) {
+            const snap = state.lastSnapshot || {};
+            correct = !!snap.a_match;
+            try { await tauriInvoke('press', { stream: 'audio' }); } catch { }
+            try {
+                const sc = await tauriInvoke('get_scores');
+                state.pointsVisual = Number(sc.vp || 0);
+                state.pointsAudio = Number(sc.ap || 0);
+            } catch { }
         } else {
-            // wrong selection
-            state.wrongA += 1;
-            state.streakA = 0;
+            const match = isMatch(state.sequences.audio, i, state.n);
+            correct = match;
+            if (match) {
+                state.scoreAudio += 1;
+                state.streakA = (state.streakA || 0) + 1;
+                state.maxStreakA = Math.max(state.maxStreakA, state.streakA);
+                state.pointsAudio += pointsForStreak(state.streakA);
+            } else {
+                state.wrongA += 1;
+                state.streakA = 0;
+            }
         }
         state.audioCreditGiven = true;
-        // Audio feedback: flash the Ears button
         if (earsBtn) flashElement(earsBtn, correct ? 'flash-success' : 'flash-error');
     }
     // Play UI feedback sounds
@@ -589,6 +682,8 @@ window.addEventListener('DOMContentLoaded', () => {
     playViewBtn = document.querySelector('#play-view-btn');
     scoresViewBtn = document.querySelector('#scores-view-btn');
     appEl = document.querySelector('.app');
+    stageEl = document.querySelector('.stage');
+    gridEl = document.getElementById('grid');
     debugToggle = document.querySelector('#debug-toggle');
     debugTableBody = document.querySelector('#debug-table-body');
 
@@ -617,10 +712,39 @@ window.addEventListener('DOMContentLoaded', () => {
         scoresViewBtn.setAttribute('aria-pressed', onScores ? 'true' : 'false');
     }
 
+    // Fit grid to available stage size (square) so it visibly scales with window
+    function fitGrid() {
+        if (!stageEl || !gridEl) return;
+        const style = getComputedStyle(stageEl);
+        if (style.display === 'none') return; // hidden in scores view
+        const rect = stageEl.getBoundingClientRect();
+        const padL = parseFloat(style.paddingLeft) || 0;
+        const padR = parseFloat(style.paddingRight) || 0;
+        const padT = parseFloat(style.paddingTop) || 0;
+        const padB = parseFloat(style.paddingBottom) || 0;
+        const availW = Math.max(0, rect.width - padL - padR);
+        const availH = Math.max(0, rect.height - padT - padB);
+        const size = Math.floor(Math.min(availW, availH));
+        if (size > 0) {
+            gridEl.style.width = size + 'px';
+            gridEl.style.height = size + 'px';
+        }
+    }
+
+    // Observe stage size changes for dynamic fit
+    if (window.ResizeObserver && stageEl) {
+        const ro = new ResizeObserver(() => fitGrid());
+        ro.observe(stageEl);
+    } else {
+        window.addEventListener('resize', fitGrid);
+        window.addEventListener('orientationchange', fitGrid);
+    }
+
     if (playViewBtn) {
         playViewBtn.addEventListener('click', () => {
             if (appEl) appEl.classList.remove('view-scores');
             updateViewToggleButtons();
+            setTimeout(() => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fitGrid) : fitGrid()), 0);
         });
     }
     if (scoresViewBtn) {
@@ -677,8 +801,12 @@ window.addEventListener('DOMContentLoaded', () => {
             } else {
                 resetDebugTable();
             }
+            setTimeout(() => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fitGrid) : fitGrid()), 0);
         });
     }
+
+    // Initial fit after layout settles
+    setTimeout(() => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fitGrid) : fitGrid()), 0);
 });
 
 // Debug helpers
@@ -733,5 +861,25 @@ function rebuildDebugTableFromState() {
           <td>${aMatch ? '✓' : ''}</td>
         `;
         debugTableBody.appendChild(tr);
+    }
+}
+
+// Rust snapshot -> debug row
+function appendDebugRowFromSnapshot(snap) {
+    try {
+        if (!state.debug || !debugTableBody || !snap) return;
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${Number(snap.trial_index) + 1}</td>
+          <td>${Number(snap.visual_index)}</td>
+                    <td>${Number(snap.audio_index)}</td>
+          <td>${String(snap.letter || '').toUpperCase()}</td>
+          <td>${snap.v_match ? '✓' : ''}</td>
+          <td>${snap.a_match ? '✓' : ''}</td>
+        `;
+        debugTableBody.appendChild(tr);
+    } catch (e) {
+        // Non-fatal: keep the loop running
+        console.warn('appendDebugRowFromSnapshot failed:', e);
     }
 }

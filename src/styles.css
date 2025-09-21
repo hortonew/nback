@@ -29,7 +29,8 @@ body {
 body {
     margin: 0;
     font-family: Inter, ui-sans-serif, system-ui, Avenir, Helvetica, Arial, sans-serif;
-    font-size: 16px;
+    /* Wider fluid range so size changes are more noticeable */
+    font-size: clamp(12px, 1.2vw + 0.4vh, 18px);
     line-height: 1.5;
     color: var(--text);
     background:
@@ -38,12 +39,34 @@ body {
         var(--bg);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+    /* prevent initial horizontal scrollbar on macOS */
+}
+
+/* Compact headings so they don't dominate vertical space */
+h1,
+h2,
+h3 {
+    line-height: 1.2;
+}
+
+h2 {
+    font-size: 1.1rem;
+}
+
+h3 {
+    font-size: 1rem;
 }
 
 .app {
-    height: 100vh;
+    /* Use dynamic viewport height on mobile to avoid URL bar issues */
+    height: 100dvh;
+    min-height: 100vh;
     display: grid;
-    grid-template-rows: auto 1fr auto auto;
+    /* Allow the stage to actually shrink within the available space */
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    overflow-x: hidden;
+    /* avoid page-level horizontal scroll */
 }
 
 /* Toolbar / Status / Footer */
@@ -53,26 +76,32 @@ body {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 10px 14px;
+    gap: clamp(6px, 1.5vw, 12px);
+    /* Respect mobile safe areas */
+    padding: clamp(6px, 1.4vw, 10px) clamp(8px, 2vw, 14px);
 }
 
 .toolbar {
     background: rgba(15, 26, 31, 0.85);
     backdrop-filter: blur(8px);
     border-bottom: 1px solid var(--border);
+    box-sizing: border-box;
+    width: 100%;
+    flex-wrap: wrap;
+    /* avoid right-edge clipping by allowing wrap */
 }
 
 .status {
     background: var(--surface);
     border-top: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
-    font-size: 0.95rem;
-    flex-wrap: nowrap;
+    font-size: 0.9rem;
+    flex-wrap: wrap;
+    /* allow wrap to avoid overflow */
 }
 
 .response-bar {
-    gap: 16px;
+    gap: 12px;
 }
 
 .controls-left,
@@ -80,34 +109,46 @@ body {
 .controls-right {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
+    min-width: 0;
+    /* allow flex items to shrink */
 }
 
 label {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     color: var(--muted);
+    font-size: 0.95em;
+    min-width: 0;
+    /* avoid forcing overflow */
 }
 
 /* Stage & Grid */
 .stage {
-    display: grid;
-    place-items: center;
-    padding: 12px;
+    /* Use flex so the grid can size to available height */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: clamp(6px, 1.5vw, 12px);
+    overflow: hidden;
 }
 
 .grid {
-    width: min(90vmin, 580px);
+    /* Keep it square and fit within the stage on any screen. Remove fixed px cap */
+    width: min(94vmin, 86vh, 100%);
+    height: auto;
+    max-width: 100%;
+    max-height: 100%;
     aspect-ratio: 1 / 1;
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     grid-template-rows: repeat(3, 1fr);
-    gap: 12px;
+    gap: clamp(3px, 1.6vmin, 14px);
 }
 
 .cell {
-    border-radius: 12px;
+    border-radius: clamp(6px, 1.2vmin, 16px);
     background: linear-gradient(180deg, #0e171b, #0b1215);
     border: 1px solid var(--border);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
@@ -145,21 +186,24 @@ label {
     font-variant-numeric: tabular-nums;
     color: var(--muted);
     opacity: 0.85;
+    font-size: 0.9rem;
 }
 
 /* Inputs & Buttons */
 input,
 button,
 select {
-    border-radius: 10px;
+    border-radius: 8px;
     border: 1px solid var(--border);
-    padding: 0.55em 1.0em;
-    font-size: 1em;
+    padding: clamp(0.35em, 0.6vw, 0.5em) clamp(0.6em, 1.2vw, 0.9em);
+    font-size: 0.95em;
+    /* inherits base fluid size */
     font-weight: 500;
     font-family: inherit;
     color: var(--text);
     background-color: var(--surface-2);
     transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease, color 120ms ease;
+    max-width: 100%;
 }
 
 input::placeholder {
@@ -168,6 +212,8 @@ input::placeholder {
 
 button {
     cursor: pointer;
+    /* Ensure comfortable tap targets on touch devices */
+    min-height: 36px;
 }
 
 button:hover {
@@ -213,6 +259,39 @@ footer.response-bar {
     grid-template-columns: 1fr 1fr;
 }
 
+/* Make the scoreboard content adapt and avoid overflow */
+.scoreboard-header,
+.scoreboard-chart,
+.scoreboard-table-wrapper {
+    padding: clamp(6px, 1.5vw, 12px) clamp(8px, 2vw, 16px);
+}
+
+.scoreboard-chart canvas,
+#score-chart {
+    width: 100%;
+    height: auto;
+    max-height: 32vh;
+    /* keep visible on smaller screens */
+}
+
+.scoreboard-table-wrapper {
+    overflow: auto;
+    max-height: 40vh;
+}
+
+.scoreboard-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.95rem;
+}
+
+.scoreboard-table th,
+.scoreboard-table td {
+    text-align: left;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+}
+
 /* View toggle: scoreboard as separate screen */
 .scoreboard {
     display: none;
@@ -252,6 +331,34 @@ footer.response-bar {
     border-color: var(--accent-700);
 }
 
+/* Compact specific control widths to prevent toolbar overflow */
+#n-input {
+    width: 4ch;
+}
+
+#seed-input {
+    width: clamp(10ch, 18vw, 16ch);
+}
+
+#letters-input {
+    width: clamp(8ch, 14vw, 12ch);
+}
+
+#replay-select {
+    width: clamp(10ch, 18vw, 18ch);
+}
+
+.controls-right .view-toggle {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.controls-left label,
+.controls-right label {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
 /* Debug timeline */
 .debug {
     display: none;
@@ -266,25 +373,32 @@ footer.response-bar {
 
 .debug-header h3 {
     margin: 0 0 8px 0;
-    font-size: 0.95rem;
+    font-size: 0.9rem;
     color: var(--muted);
 }
 
 .debug-table-wrapper {
-    overflow-x: auto;
+    overflow: auto;
+    max-height: 36vh;
 }
 
 .debug-table {
     width: 100%;
     border-collapse: collapse;
     font-variant-numeric: tabular-nums;
+    font-size: 0.95rem;
+    table-layout: fixed;
+    /* keep within container */
 }
 
 .debug-table th,
 .debug-table td {
     text-align: left;
-    padding: 6px 8px;
+    padding: 4px 6px;
     border-bottom: 1px solid var(--border);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .debug-table thead th {
@@ -294,4 +408,65 @@ footer.response-bar {
 
 .debug-table tbody tr:nth-child(odd) td {
     background: rgba(255, 255, 255, 0.02);
+}
+
+/* Responsive toolbar layout for smaller screens */
+@media (max-width: 900px) {
+    .toolbar {
+        flex-wrap: wrap;
+        row-gap: clamp(6px, 1.6vw, 10px);
+    }
+
+    .controls-center {
+        order: -1;
+        /* Bring Start/Stop to the first row */
+        width: 100%;
+        justify-content: center;
+    }
+
+    .controls-left,
+    .controls-right {
+        flex: 1 1 100%;
+        flex-wrap: wrap;
+    }
+
+    .controls-left label,
+    .controls-right label,
+    .controls-right .view-toggle {
+        flex: 1 1 auto;
+        min-width: 140px;
+    }
+}
+
+/* Extra small phones: tighten paddings and stack more aggressively */
+@media (max-width: 600px) {
+    .status {
+        font-size: 0.85rem;
+        flex-wrap: wrap;
+        row-gap: 4px;
+    }
+
+    .response-bar {
+        gap: 8px;
+    }
+
+    button {
+        min-height: 40px;
+    }
+}
+
+/* Respect safe areas on notched devices */
+.toolbar {
+    padding-top: calc(clamp(6px, 1.4vw, 10px) + env(safe-area-inset-top));
+}
+
+.response-bar {
+    padding-bottom: calc(clamp(6px, 1.4vw, 10px) + env(safe-area-inset-bottom));
+}
+
+/* Very narrow phones: stack response buttons */
+@media (max-width: 420px) {
+    footer.response-bar {
+        grid-template-columns: 1fr;
+    }
 }
