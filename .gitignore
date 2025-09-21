@@ -26,3 +26,6 @@ dist-ssr
 # Generated
 src/assets/letters/*
 *.wav
+
+TODO.md
+README.md

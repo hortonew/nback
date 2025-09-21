@@ -50,7 +50,8 @@ class AudioEngine {
         this.ctx = null;
         this.gain = null;
         this.buffers = new Map(); // key: 'a'..'z' -> AudioBuffer
-        this.useLetters = true;   // default to letter samples
+        this.useLetters = true;   // try spoken letters first (samples or TTS)
+        this.synth = (typeof window !== 'undefined' ? window.speechSynthesis : null);
     }
     ensure() {
         if (!this.ctx) {
@@ -67,26 +68,57 @@ class AudioEngine {
     async loadBuffer(letter) {
         if (this.buffers.has(letter)) return this.buffers.get(letter);
         this.ensure();
-        const url = `assets/letters/${letter}.wav`;
-        try {
-            const res = await fetch(url);
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const arr = await res.arrayBuffer();
-            const buf = await this.ctx.decodeAudioData(arr);
-            this.buffers.set(letter, buf);
-            return buf;
-        } catch (e) {
-            console.warn('Letter audio load failed, falling back to tone:', letter, e);
-            return null;
+        const candidates = [
+            `assets/letters/${letter}.wav`,
+            `/assets/letters/${letter}.wav`,
+        ];
+        for (const url of candidates) {
+            try {
+                const res = await fetch(url);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const arr = await res.arrayBuffer();
+                const buf = await this.ctx.decodeAudioData(arr);
+                this.buffers.set(letter, buf);
+                return buf;
+            } catch (e) {
+                // try next candidate
+            }
         }
+        // No sample available in assets – caller will fallback to TTS/tone
+        console.debug('Letter sample not available at expected paths, will fallback to TTS/tone:', letter);
+        return null;
     }
     playBuffer(buf) {
         this.ensure();
+        if (!buf) return;
         const src = this.ctx.createBufferSource();
         src.buffer = buf;
         src.connect(this.gain);
-        src.start();
-        src.onended = () => src.disconnect();
+        const now = this.ctx.currentTime;
+        try {
+            src.start(now);
+        } catch (e) {
+            console.warn('Failed to start buffer source:', e);
+        }
+        src.onended = () => {
+            try { src.disconnect(); } catch { /* noop */ }
+        };
+    }
+    speakLetter(letter) {
+        try {
+            if (!this.synth || typeof SpeechSynthesisUtterance === 'undefined') return false;
+            // Cancel any in-flight utterances to avoid overlap
+            try { this.synth.cancel(); } catch { /* noop */ }
+            const u = new SpeechSynthesisUtterance(String(letter || '').toUpperCase());
+            u.lang = 'en-US';
+            u.rate = 0.8; // slower, clearer
+            u.pitch = 1.0;
+            u.volume = 1.0;
+            this.synth.speak(u);
+            return true;
+        } catch {
+            return false;
+        }
     }
     playTone(index, duration = 0.2) {
         this.ensure();
@@ -108,8 +140,15 @@ class AudioEngine {
     }
     async playLetterIndex(index) {
         const letter = this.indexToLetter(index);
-        const buf = await this.loadBuffer(letter);
-        if (buf) this.playBuffer(buf); else this.playTone(index);
+        if (this.useLetters) {
+            // Try local sample first
+            const buf = await this.loadBuffer(letter);
+            if (buf) { this.playBuffer(buf); return; }
+            // Fall back to speech synthesis
+            if (this.speakLetter(letter)) return;
+        }
+        // Final fallback: simple tone
+        this.playTone(index);
     }
     // UI feedback beeps
     beep(freq = 880, duration = 0.08, gain = 0.2) {
@@ -173,11 +212,17 @@ let state = {
     // Points (exponential with streak)
     pointsVisual: 0,
     pointsAudio: 0,
+    prevPointsVisual: 0,
+    prevPointsAudio: 0,
+    prevPointsVisual: 0,
+    prevPointsAudio: 0,
     // Streaks
     streakV: 0,
     streakA: 0,
     maxStreakV: 0,
     maxStreakA: 0,
+    prevPenaltyStreakV: 0,
+    prevPenaltyStreakA: 0,
     // Per-trial press flags
     pressedV: false,
     pressedA: false,
@@ -255,6 +300,17 @@ async function scheduleTrialTick() {
             }
             updateStatus();
             appendDebugRowFromSnapshot(snap);
+            // Initialize per-trial delta baseline
+            state.prevPointsVisual = state.pointsVisual;
+            state.prevPointsAudio = state.pointsAudio;
+            // Ensure last row shows zero deltas at start
+            if (debugTableBody && debugTableBody.lastElementChild) {
+                const row = debugTableBody.lastElementChild;
+                if (row && row.cells && row.cells.length >= 8) {
+                    row.cells[6].textContent = '0';
+                    row.cells[7].textContent = '0';
+                }
+            }
         }
     }
     if (!state.useRust) {
@@ -302,24 +358,7 @@ async function finishRun() {
     clearHighlights();
     if (state.useRust) {
         try {
-            const summary = await tauriInvoke('finish_run');
-            saveRunHistory({
-                seed: state.seed >>> 0,
-                n: state.n,
-                letters: state.letters,
-                v: Number(summary.v || 0),
-                a: Number(summary.a || 0),
-                vp: Number(summary.vp || 0),
-                ap: Number(summary.ap || 0),
-                wrongV: Number(summary.wrong_v || 0),
-                wrongA: Number(summary.wrong_a || 0),
-                missV: Number(summary.miss_v || 0),
-                missA: Number(summary.miss_a || 0),
-                maxStreakV: Number(summary.max_streak_v || 0),
-                maxStreakA: Number(summary.max_streak_a || 0),
-                total: Number(summary.total || 0),
-                ts: Date.now(),
-            });
+            await tauriInvoke('finish_run');
         } catch (e) {
             console.error('finish_run failed:', e);
         }
@@ -368,10 +407,14 @@ async function startRun(withSeed, withN) {
     state.scoreAudio = 0;
     state.pointsVisual = 0;
     state.pointsAudio = 0;
+    state.prevPointsVisual = 0;
+    state.prevPointsAudio = 0;
     state.streakV = 0;
     state.streakA = 0;
     state.maxStreakV = 0;
     state.maxStreakA = 0;
+    state.prevPenaltyStreakV = 0;
+    state.prevPenaltyStreakA = 0;
     state.pressedV = false;
     state.pressedA = false;
     state.wrongV = 0;
@@ -457,6 +500,7 @@ async function handleResponse(stream) {
     if (stream === 'visual') {
         if (state.visualCreditGiven) return;
         state.pressedV = true;
+        const oldPV = state.pointsVisual;
         if (state.useRust) {
             const snap = state.lastSnapshot || {};
             correct = !!snap.v_match;
@@ -476,7 +520,11 @@ async function handleResponse(stream) {
                 state.pointsVisual += pointsForStreak(state.streakV);
             } else {
                 state.wrongV += 1;
+                // exponential penalty on wrong press
                 state.streakV = 0;
+                state.prevPenaltyStreakV = (state.prevPenaltyStreakV || 0) + 1;
+                state.pointsVisual = Math.max(0, state.pointsVisual - pointsForStreak(state.prevPenaltyStreakV));
+                // reset audio penalty only on audio success (handled below)
             }
         }
         state.visualCreditGiven = true;
@@ -484,9 +532,19 @@ async function handleResponse(stream) {
         const cell = gridCells[visIdx];
         if (cell) flashElement(cell, correct ? 'cell-flash-success' : 'cell-flash-error');
         if (eyesBtn) flashElement(eyesBtn, correct ? 'flash-success' : 'flash-error');
+        // Update debug delta cell for visual
+        const dv = state.pointsVisual - oldPV;
+        if (debugTableBody && debugTableBody.lastElementChild && Number.isFinite(dv)) {
+            const row = debugTableBody.lastElementChild;
+            if (row && row.cells && row.cells.length >= 8) {
+                const cur = Number(row.cells[6].textContent) || 0;
+                row.cells[6].textContent = String(cur + dv);
+            }
+        }
     } else if (stream === 'audio') {
         if (state.audioCreditGiven) return;
         state.pressedA = true;
+        const oldPA = state.pointsAudio;
         if (state.useRust) {
             const snap = state.lastSnapshot || {};
             correct = !!snap.a_match;
@@ -504,13 +562,25 @@ async function handleResponse(stream) {
                 state.streakA = (state.streakA || 0) + 1;
                 state.maxStreakA = Math.max(state.maxStreakA, state.streakA);
                 state.pointsAudio += pointsForStreak(state.streakA);
+                state.prevPenaltyStreakA = 0;
             } else {
                 state.wrongA += 1;
                 state.streakA = 0;
+                state.prevPenaltyStreakA = (state.prevPenaltyStreakA || 0) + 1;
+                state.pointsAudio = Math.max(0, state.pointsAudio - pointsForStreak(state.prevPenaltyStreakA));
             }
         }
         state.audioCreditGiven = true;
         if (earsBtn) flashElement(earsBtn, correct ? 'flash-success' : 'flash-error');
+        // Update debug delta cell for audio
+        const da = state.pointsAudio - oldPA;
+        if (debugTableBody && debugTableBody.lastElementChild && Number.isFinite(da)) {
+            const row = debugTableBody.lastElementChild;
+            if (row && row.cells && row.cells.length >= 8) {
+                const cur = Number(row.cells[7].textContent) || 0;
+                row.cells[7].textContent = String(cur + da);
+            }
+        }
     }
     // Play UI feedback sounds
     if (correct) audioEngine.playUiClick(); else audioEngine.playUiError();
@@ -523,25 +593,44 @@ function flashElement(el, className, ms = 180) {
     setTimeout(() => el.classList.remove(className), ms);
 }
 
-// History persistence
+// History & timeline: prefer Rust engine, fallback to localStorage for JS mode
 const HISTORY_KEY = 'nback_runs_v1';
-function loadHistory() {
+async function loadHistory() {
+    if (state.useRust) {
+        try {
+            const list = await tauriInvoke('get_history');
+            return Array.isArray(list) ? list : [];
+        } catch (e) { console.warn('get_history failed', e); }
+        return [];
+    }
     try {
         const raw = localStorage.getItem(HISTORY_KEY);
-        if (!raw) return [];
-        const arr = JSON.parse(raw);
-        if (Array.isArray(arr)) return arr;
-    } catch { }
-    return [];
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr : [];
+    } catch {
+        return [];
+    }
 }
 function saveRunHistory(run) {
-    const list = loadHistory();
+    if (state.useRust) return; // Rust persists history
+    const list = (function () { try { return loadHistorySync(); } catch { return []; } })();
     list.unshift(run);
     while (list.length > 10) list.pop();
     localStorage.setItem(HISTORY_KEY, JSON.stringify(list));
 }
-function refreshReplaySelect() {
-    const list = loadHistory();
+function loadHistorySync() {
+    try {
+        const raw = localStorage.getItem(HISTORY_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr : [];
+    } catch { return []; }
+}
+async function clearHistory() {
+    if (state.useRust) { try { await tauriInvoke('clear_history'); } catch { } }
+    else { localStorage.removeItem(HISTORY_KEY); }
+}
+async function refreshReplaySelect() {
+    const list = await loadHistory();
     replaySelect.innerHTML = '<option value="">Recent runs…</option>';
     for (const item of list) {
         const opt = document.createElement('option');
@@ -564,8 +653,8 @@ function randomizeSeedField() {
 }
 
 // Scoreboard rendering
-function renderScoreboard() {
-    const runs = loadHistory();
+async function renderScoreboard() {
+    const runs = await loadHistory();
     renderRunsTable(runs);
     renderTrendChart(runs);
 }
@@ -792,12 +881,12 @@ window.addEventListener('DOMContentLoaded', () => {
         state.debug = isDev;
         debugToggle.checked = state.debug;
         updateDebugPanelVisibility();
-        if (state.debug) rebuildDebugTableFromState();
+        if (state.debug) rebuildDebugTimeline();
         debugToggle.addEventListener('change', () => {
             state.debug = !!debugToggle.checked;
             updateDebugPanelVisibility();
             if (state.debug) {
-                rebuildDebugTableFromState();
+                rebuildDebugTimeline();
             } else {
                 resetDebugTable();
             }
@@ -834,7 +923,9 @@ function appendDebugRow(i, visIdx, audIdx) {
       <td>${audIdx}</td>
       <td>${letter.toUpperCase()}</td>
       <td>${vMatch ? '✓' : ''}</td>
-      <td>${aMatch ? '✓' : ''}</td>
+            <td>${aMatch ? '✓' : ''}</td>
+            <td>0</td>
+            <td>0</td>
     `;
     debugTableBody.appendChild(tr);
 }
@@ -864,6 +955,26 @@ function rebuildDebugTableFromState() {
     }
 }
 
+async function rebuildDebugTableFromRust() {
+    if (!debugTableBody) return;
+    resetDebugTable();
+    try {
+        const snaps = await tauriInvoke('get_timeline');
+        if (!Array.isArray(snaps)) return;
+        for (const snap of snaps) {
+            appendDebugRowFromSnapshot(snap);
+        }
+    } catch (e) {
+        console.warn('get_timeline failed:', e);
+    }
+}
+
+function rebuildDebugTimeline() {
+    if (!state.debug) return;
+    if (state.useRust) rebuildDebugTableFromRust();
+    else rebuildDebugTableFromState();
+}
+
 // Rust snapshot -> debug row
 function appendDebugRowFromSnapshot(snap) {
     try {
@@ -875,7 +986,9 @@ function appendDebugRowFromSnapshot(snap) {
                     <td>${Number(snap.audio_index)}</td>
           <td>${String(snap.letter || '').toUpperCase()}</td>
           <td>${snap.v_match ? '✓' : ''}</td>
-          <td>${snap.a_match ? '✓' : ''}</td>
+                    <td>${snap.a_match ? '✓' : ''}</td>
+                    <td>${Number(snap.vp_delta) || 0}</td>
+                    <td>${Number(snap.ap_delta) || 0}</td>
         `;
         debugTableBody.appendChild(tr);
     } catch (e) {
