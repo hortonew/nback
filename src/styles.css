@@ -67,6 +67,8 @@ body {
     background: var(--surface);
     border-top: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
+    font-size: 0.95rem;
+    flex-wrap: nowrap;
 }
 
 .response-bar {
@@ -142,6 +144,7 @@ label {
 .scores {
     font-variant-numeric: tabular-nums;
     color: var(--muted);
+    opacity: 0.85;
 }
 
 /* Inputs & Buttons */
@@ -208,4 +211,87 @@ button.ears {
 footer.response-bar {
     display: grid;
     grid-template-columns: 1fr 1fr;
+}
+
+/* View toggle: scoreboard as separate screen */
+.scoreboard {
+    display: none;
+}
+
+.view-scores .scoreboard {
+    display: block;
+}
+
+.view-scores .stage {
+    display: none;
+}
+
+.view-scores .response-bar {
+    display: none;
+}
+
+.view-scores .status {
+    display: none;
+}
+
+/* Ghost buttons for view toggle */
+.ghost {
+    background: transparent;
+    color: var(--muted);
+    border-color: var(--border);
+}
+
+.ghost:hover {
+    color: var(--text);
+    border-color: var(--accent);
+    background-color: transparent;
+}
+
+.ghost:active {
+    color: var(--text);
+    border-color: var(--accent-700);
+}
+
+/* Debug timeline */
+.debug {
+    display: none;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    padding: 8px 14px 12px;
+}
+
+.debug.active {
+    display: block;
+}
+
+.debug-header h3 {
+    margin: 0 0 8px 0;
+    font-size: 0.95rem;
+    color: var(--muted);
+}
+
+.debug-table-wrapper {
+    overflow-x: auto;
+}
+
+.debug-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+
+.debug-table th,
+.debug-table td {
+    text-align: left;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+}
+
+.debug-table thead th {
+    color: var(--muted);
+    font-weight: 600;
+}
+
+.debug-table tbody tr:nth-child(odd) td {
+    background: rgba(255, 255, 255, 0.02);
 }

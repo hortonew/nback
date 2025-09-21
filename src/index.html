@@ -18,6 +18,9 @@
           <label>Seed
             <input id="seed-input" type="text" placeholder="e.g. 123456 or 0xDEADBEEF" />
           </label>
+          <label>Letters
+            <input id="letters-input" type="text" placeholder="e.g. CHKLQSRT" title="Allowed letters (A–Z), defaults to CHKLQSRT" />
+          </label>
           <button id="random-seed-btn" title="Randomize seed">🎲</button>
         </div>
         <div class="controls-center">
@@ -29,6 +32,13 @@
             <select id="replay-select">
               <option value="">Recent runs…</option>
             </select>
+          </label>
+          <div class="view-toggle">
+            <button id="play-view-btn" class="ghost" title="Play view">Play</button>
+            <button id="scores-view-btn" class="ghost" title="Scores view">Scores</button>
+          </div>
+          <label class="debug-toggle" title="Show debug timeline (dev)">
+            <input type="checkbox" id="debug-toggle" /> Debug
           </label>
         </div>
       </header>
@@ -53,6 +63,52 @@
         <div>N: <span id="n-label">2</span></div>
         <div class="scores">
           👁 <span id="score-visual">0</span> | 👂 <span id="score-audio">0</span>
+        </div>
+      </section>
+
+      <section class="debug" id="debug-panel">
+        <div class="debug-header">
+          <h3>Debug timeline</h3>
+        </div>
+        <div class="debug-table-wrapper">
+          <table class="debug-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>V</th>
+                <th>A</th>
+                <th>Letter</th>
+                <th>V≈N</th>
+                <th>A≈N</th>
+              </tr>
+            </thead>
+            <tbody id="debug-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="scoreboard">
+        <div class="scoreboard-header">
+          <h2>Scoreboard</h2>
+        </div>
+        <div class="scoreboard-chart">
+          <canvas id="score-chart" height="120"></canvas>
+        </div>
+        <div class="scoreboard-table-wrapper">
+          <table class="scoreboard-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Seed</th>
+                <th>N</th>
+                <th>Letters</th>
+                <th>👁</th>
+                <th>👂</th>
+                <th>Total</th>
+              </tr>
+            </thead>
+            <tbody id="runs-table-body"></tbody>
+          </table>
         </div>
       </section>
 

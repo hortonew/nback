@@ -36,11 +36,11 @@ function xorshift32(seed) {
 // Utilities
 function choiceInt(rng, maxExclusive) { return Math.floor(rng() * maxExclusive); }
 
-function generateRun(seed, length = 20) {
+function generateRun(seed, length = 20, letters = 'abcdefghijklmnopqrstuvwxyz') {
     const rng = xorshift32(seed);
     const visual = Array.from({ length }, () => choiceInt(rng, 9));
-    // Use 26 letters (a..z) for audio indices
-    const audio = Array.from({ length }, () => choiceInt(rng, 26));
+    const L = Math.max(1, letters.length);
+    const audio = Array.from({ length }, () => choiceInt(rng, L));
     return { visual, audio };
 }
 
@@ -61,7 +61,7 @@ class AudioEngine {
         }
     }
     indexToLetter(index) {
-        const letters = 'abcdefghijklmnopqrstuvwxyz';
+        const letters = (state.letters || 'CHKLQSRT').toLowerCase();
         return letters[index % letters.length];
     }
     async loadBuffer(letter) {
@@ -143,8 +143,11 @@ const audioEngine = new AudioEngine();
 // DOM refs
 let nInput, seedInput, startBtn, stopBtn, replaySelect, randomSeedBtn;
 let trialLabel, seedLabel, nLabel, scoreVisualEl, scoreAudioEl;
+let lettersInput;
 let eyesBtn, earsBtn;
 let gridCells = [];
+let playViewBtn, scoresViewBtn, appEl;
+let debugToggle, debugTableBody;
 
 // State
 const TRIAL_MS = 2000;
@@ -160,8 +163,28 @@ let state = {
     timer: null,
     visualCreditGiven: false,
     audioCreditGiven: false,
+    // Counts (number of correct presses)
     scoreVisual: 0,
     scoreAudio: 0,
+    // Points (exponential with streak)
+    pointsVisual: 0,
+    pointsAudio: 0,
+    // Streaks
+    streakV: 0,
+    streakA: 0,
+    maxStreakV: 0,
+    maxStreakA: 0,
+    // Per-trial press flags
+    pressedV: false,
+    pressedA: false,
+    // Errors
+    wrongV: 0,
+    wrongA: 0,
+    missV: 0,
+    missA: 0,
+    letters: 'CHKLQSRT', // default allowed letters
+    // Debug
+    debug: false,
 };
 
 function setRunning(running) {
@@ -188,8 +211,9 @@ function updateStatus() {
     trialLabel.textContent = Math.max(0, state.trialIndex + 1);
     seedLabel.textContent = '0x' + (state.seed >>> 0).toString(16).toUpperCase();
     nLabel.textContent = String(state.n);
-    scoreVisualEl.textContent = String(state.scoreVisual);
-    scoreAudioEl.textContent = String(state.scoreAudio);
+    // Show points live
+    scoreVisualEl.textContent = String(state.pointsVisual);
+    scoreAudioEl.textContent = String(state.pointsAudio);
 }
 
 function scheduleTrialTick() {
@@ -204,6 +228,11 @@ function scheduleTrialTick() {
     // allow responses in this window; reset per-trial credits
     state.visualCreditGiven = false;
     state.audioCreditGiven = false;
+    state.pressedV = false;
+    state.pressedA = false;
+
+    // Debug timeline append
+    appendDebugRow(idx, visIdx, audIdx);
 
     // turn off visual at ON_MS
     setTimeout(() => {
@@ -217,6 +246,8 @@ function scheduleTrialTick() {
 
 function nextTrial() {
     if (!state.running) return;
+    // Evaluate end of previous trial for correct no-op or misses
+    evaluateEndOfTrial();
     state.trialIndex++;
     if (state.trialIndex >= RUN_LEN) {
         finishRun();
@@ -232,18 +263,52 @@ function finishRun() {
     state.timer = null;
     clearHighlights();
     // Save run to history
-    saveRunHistory({ seed: state.seed >>> 0, n: state.n, ts: Date.now() });
+    saveRunHistory({
+        seed: state.seed >>> 0,
+        n: state.n,
+        letters: state.letters,
+        // counts
+        v: state.scoreVisual,
+        a: state.scoreAudio,
+        // points
+        vp: state.pointsVisual,
+        ap: state.pointsAudio,
+        // errors and streaks
+        wrongV: state.wrongV,
+        wrongA: state.wrongA,
+        missV: state.missV,
+        missA: state.missA,
+        maxStreakV: state.maxStreakV,
+        maxStreakA: state.maxStreakA,
+        total: state.pointsVisual + state.pointsAudio,
+        ts: Date.now(),
+    });
     refreshReplaySelect();
+    renderScoreboard();
 }
 
 function startRun(withSeed, withN) {
     if (state.running) return;
     state.n = Math.max(1, Math.min(8, Number(withN) || 2));
     state.seed = toSeed32(withSeed);
-    state.sequences = generateRun(state.seed, RUN_LEN);
+    state.sequences = generateRun(state.seed, RUN_LEN, state.letters.toLowerCase());
     state.trialIndex = -1;
     state.scoreVisual = 0;
     state.scoreAudio = 0;
+    state.pointsVisual = 0;
+    state.pointsAudio = 0;
+    state.streakV = 0;
+    state.streakA = 0;
+    state.maxStreakV = 0;
+    state.maxStreakA = 0;
+    state.pressedV = false;
+    state.pressedA = false;
+    state.wrongV = 0;
+    state.wrongA = 0;
+    state.missV = 0;
+    state.missA = 0;
+    // Reset debug table on new run
+    resetDebugTable();
     updateStatus();
     setRunning(true);
     nextTrial();
@@ -262,6 +327,52 @@ function isMatch(streamArr, index, n) {
     return streamArr[index] === streamArr[index - n];
 }
 
+// Points curve for a given streak (>=1). Exponential-like growth.
+function pointsForStreak(streak) {
+    // 1, 2, 4, 7, 11, 16, ... (triangular growth on top of doubling)
+    // Simple exponential-ish: 2^(streak-1)
+    // To keep values tame, use (streak <= 8) ? 2^(s-1) : 256 + (s-8)*32
+    if (streak <= 0) return 0;
+    if (streak <= 8) return Math.pow(2, streak - 1);
+    return 256 + (streak - 8) * 32;
+}
+
+// At end of trial, handle correct no-op and misses per stream
+function evaluateEndOfTrial() {
+    const i = state.trialIndex;
+    if (i < 0 || i >= RUN_LEN) return;
+    // Visual stream
+    const vMatch = isMatch(state.sequences.visual, i, state.n);
+    if (vMatch) {
+        // If match occurred and user didn't press -> miss
+        if (!state.pressedV) {
+            state.missV += 1;
+            state.streakV = 0;
+        }
+    } else {
+        // No match: correct behavior is no press; keep streak going if they didn't press
+        if (!state.pressedV) {
+            state.streakV = (state.streakV || 0) + 1;
+            state.maxStreakV = Math.max(state.maxStreakV, state.streakV);
+            // No points for a no-op, but maintaining streak increases potential next-press value
+        }
+        // If they pressed, it was already counted as wrongV in handleResponse
+    }
+    // Audio stream
+    const aMatch = isMatch(state.sequences.audio, i, state.n);
+    if (aMatch) {
+        if (!state.pressedA) {
+            state.missA += 1;
+            state.streakA = 0;
+        }
+    } else {
+        if (!state.pressedA) {
+            state.streakA = (state.streakA || 0) + 1;
+            state.maxStreakA = Math.max(state.maxStreakA, state.streakA);
+        }
+    }
+}
+
 function handleResponse(stream) {
     if (!state.running) return;
     // Only within current trial window; since trials are timer-driven, we accept at any time during TRIAL_MS
@@ -270,8 +381,19 @@ function handleResponse(stream) {
     let correct = false;
     if (stream === 'visual') {
         if (state.visualCreditGiven) return;
-        correct = isMatch(state.sequences.visual, i, state.n);
-        if (correct) state.scoreVisual += 1;
+        state.pressedV = true;
+        const match = isMatch(state.sequences.visual, i, state.n);
+        correct = match;
+        if (match) {
+            state.scoreVisual += 1;
+            state.streakV = (state.streakV || 0) + 1;
+            state.maxStreakV = Math.max(state.maxStreakV, state.streakV);
+            state.pointsVisual += pointsForStreak(state.streakV);
+        } else {
+            // wrong selection (pressed when no match)
+            state.wrongV += 1;
+            state.streakV = 0;
+        }
         state.visualCreditGiven = true;
         // Visual feedback: flash the visual cell and the Eyes button
         const visIdx = state.sequences.visual[i];
@@ -280,8 +402,19 @@ function handleResponse(stream) {
         if (eyesBtn) flashElement(eyesBtn, correct ? 'flash-success' : 'flash-error');
     } else if (stream === 'audio') {
         if (state.audioCreditGiven) return;
-        correct = isMatch(state.sequences.audio, i, state.n);
-        if (correct) state.scoreAudio += 1;
+        state.pressedA = true;
+        const match = isMatch(state.sequences.audio, i, state.n);
+        correct = match;
+        if (match) {
+            state.scoreAudio += 1;
+            state.streakA = (state.streakA || 0) + 1;
+            state.maxStreakA = Math.max(state.maxStreakA, state.streakA);
+            state.pointsAudio += pointsForStreak(state.streakA);
+        } else {
+            // wrong selection
+            state.wrongA += 1;
+            state.streakA = 0;
+        }
         state.audioCreditGiven = true;
         // Audio feedback: flash the Ears button
         if (earsBtn) flashElement(earsBtn, correct ? 'flash-success' : 'flash-error');
@@ -321,8 +454,13 @@ function refreshReplaySelect() {
         const opt = document.createElement('option');
         opt.value = String(item.seed);
         const time = new Date(item.ts).toLocaleString();
-        opt.textContent = `${time} — N=${item.n} — 0x${(item.seed >>> 0).toString(16).toUpperCase()}`;
+        const letters = item.letters || 'CHKLQSRT';
+        const vPts = item.vp ?? item.v ?? 0;
+        const aPts = item.ap ?? item.a ?? 0;
+        const total = (item.total ?? (vPts + aPts));
+        opt.textContent = `${time} — N=${item.n} — L=${letters} — 0x${(item.seed >>> 0).toString(16).toUpperCase()} — Σ=${total}`;
         opt.dataset.n = String(item.n);
+        opt.dataset.letters = letters;
         replaySelect.appendChild(opt);
     }
 }
@@ -330,6 +468,87 @@ function refreshReplaySelect() {
 function randomizeSeedField() {
     const s = (Math.random() * 0xffffffff) >>> 0;
     seedInput.value = '0x' + s.toString(16).toUpperCase();
+}
+
+// Scoreboard rendering
+function renderScoreboard() {
+    const runs = loadHistory();
+    renderRunsTable(runs);
+    renderTrendChart(runs);
+}
+
+function renderRunsTable(runs) {
+    const tbody = document.getElementById('runs-table-body');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+    for (const r of runs) {
+        const tr = document.createElement('tr');
+        const time = new Date(r.ts).toLocaleString();
+        const seedHex = '0x' + (r.seed >>> 0).toString(16).toUpperCase();
+        const vPts = r.vp ?? r.v ?? 0;
+        const aPts = r.ap ?? r.a ?? 0;
+        const total = r.total ?? (vPts + aPts);
+        tr.innerHTML = `
+          <td>${time}</td>
+          <td>${seedHex}</td>
+          <td>${r.n}</td>
+          <td>${r.letters || 'CHKLQSRT'}</td>
+                    <td>${vPts}</td>
+                    <td>${aPts}</td>
+          <td>${total}</td>
+        `;
+        tbody.appendChild(tr);
+    }
+}
+
+function renderTrendChart(runs) {
+    const canvas = document.getElementById('score-chart');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const dpr = window.devicePixelRatio || 1;
+    const cssWidth = canvas.clientWidth || 600;
+    const cssHeight = canvas.getAttribute('height') ? Number(canvas.getAttribute('height')) : 120;
+    canvas.width = Math.floor(cssWidth * dpr);
+    canvas.height = Math.floor(cssHeight * dpr);
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, cssWidth, cssHeight);
+
+    const totals = runs.map(r => r.total ?? ((r.vp ?? r.v ?? 0) + (r.ap ?? r.a ?? 0)));
+    if (totals.length === 0) return;
+    const max = Math.max(1, ...totals);
+    const padX = 8, padY = 8;
+    const W = cssWidth - padX * 2, H = cssHeight - padY * 2;
+
+    // axes (light teal)
+    ctx.strokeStyle = 'rgba(20,184,166,0.6)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padX, padY + H);
+    ctx.lineTo(padX + W, padY + H);
+    ctx.moveTo(padX, padY);
+    ctx.lineTo(padX, padY + H);
+    ctx.stroke();
+
+    // line path
+    ctx.strokeStyle = 'rgba(20,184,166,0.9)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    totals.forEach((t, i) => {
+        const x = padX + (i / Math.max(1, totals.length - 1)) * W;
+        const y = padY + H - (t / max) * H;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // points
+    ctx.fillStyle = 'rgba(20,184,166,0.9)';
+    totals.forEach((t, i) => {
+        const x = padX + (i / Math.max(1, totals.length - 1)) * W;
+        const y = padY + H - (t / max) * H;
+        ctx.beginPath();
+        ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+    });
 }
 
 // Keyboard shortcuts: A -> eyes, L -> ears, Space -> start/stop
@@ -354,6 +573,7 @@ function onKey(e) {
 window.addEventListener('DOMContentLoaded', () => {
     nInput = document.querySelector('#n-input');
     seedInput = document.querySelector('#seed-input');
+    lettersInput = document.querySelector('#letters-input');
     startBtn = document.querySelector('#start-btn');
     stopBtn = document.querySelector('#stop-btn');
     replaySelect = document.querySelector('#replay-select');
@@ -366,15 +586,22 @@ window.addEventListener('DOMContentLoaded', () => {
     eyesBtn = document.querySelector('#eyes-btn');
     earsBtn = document.querySelector('#ears-btn');
     gridCells = Array.from(document.querySelectorAll('.cell'));
+    playViewBtn = document.querySelector('#play-view-btn');
+    scoresViewBtn = document.querySelector('#scores-view-btn');
+    appEl = document.querySelector('.app');
+    debugToggle = document.querySelector('#debug-toggle');
+    debugTableBody = document.querySelector('#debug-table-body');
 
     refreshReplaySelect();
+    renderScoreboard();
     randomizeSeedField();
     updateStatus();
 
     // Preload letters in the background (non-blocking)
     (async () => {
         try {
-            const letters = 'abcdefghijklmnopqrstuvwxyz'.split('');
+            const allowed = (state.letters || 'CHKLQSRT').toLowerCase();
+            const letters = allowed.split('');
             for (const l of letters) {
                 // fire and forget; wait a tiny tick between to avoid burst
                 audioEngine.loadBuffer(l);
@@ -383,9 +610,40 @@ window.addEventListener('DOMContentLoaded', () => {
         } catch { }
     })();
 
+    function updateViewToggleButtons() {
+        if (!playViewBtn || !scoresViewBtn || !appEl) return;
+        const onScores = appEl.classList.contains('view-scores');
+        playViewBtn.setAttribute('aria-pressed', onScores ? 'false' : 'true');
+        scoresViewBtn.setAttribute('aria-pressed', onScores ? 'true' : 'false');
+    }
+
+    if (playViewBtn) {
+        playViewBtn.addEventListener('click', () => {
+            if (appEl) appEl.classList.remove('view-scores');
+            updateViewToggleButtons();
+        });
+    }
+    if (scoresViewBtn) {
+        scoresViewBtn.addEventListener('click', () => {
+            if (appEl) appEl.classList.add('view-scores');
+            renderScoreboard();
+            updateViewToggleButtons();
+        });
+    }
+
+    updateViewToggleButtons();
+
     startBtn.addEventListener('click', () => {
         const n = Number(nInput.value);
         const seedVal = seedInput.value || seedLabel.textContent;
+        // sanitize letters input (A–Z, unique)
+        const raw = (lettersInput && lettersInput.value ? lettersInput.value : '').toUpperCase();
+        const cleaned = raw.replace(/[^A-Z]/g, '');
+        const unique = Array.from(new Set((cleaned || 'CHKLQSRT').split('')));
+        state.letters = unique.join('');
+        // Ensure we're on the Play view when starting a run
+        if (appEl) appEl.classList.remove('view-scores');
+        updateViewToggleButtons();
         startRun(seedVal, n);
     });
     stopBtn.addEventListener('click', stopRun);
@@ -397,9 +655,83 @@ window.addEventListener('DOMContentLoaded', () => {
         if (opt && opt.value) {
             seedInput.value = '0x' + (Number(opt.value) >>> 0).toString(16).toUpperCase();
             if (opt.dataset.n) nInput.value = opt.dataset.n;
+            if (opt.dataset.letters && lettersInput) lettersInput.value = opt.dataset.letters;
         }
     });
     eyesBtn.addEventListener('click', () => handleResponse('visual'));
     earsBtn.addEventListener('click', () => handleResponse('audio'));
     window.addEventListener('keydown', onKey);
+
+    // Debug toggle: default on during dev (http://localhost or file with dev tools)
+    const isDev = location.hostname === 'localhost' || location.protocol === 'http:';
+    if (debugToggle) {
+        state.debug = isDev;
+        debugToggle.checked = state.debug;
+        updateDebugPanelVisibility();
+        if (state.debug) rebuildDebugTableFromState();
+        debugToggle.addEventListener('change', () => {
+            state.debug = !!debugToggle.checked;
+            updateDebugPanelVisibility();
+            if (state.debug) {
+                rebuildDebugTableFromState();
+            } else {
+                resetDebugTable();
+            }
+        });
+    }
 });
+
+// Debug helpers
+function updateDebugPanelVisibility() {
+    const panel = document.getElementById('debug-panel');
+    if (!panel) return;
+    panel.classList.toggle('active', !!state.debug);
+}
+
+function resetDebugTable() {
+    if (!debugTableBody) return;
+    debugTableBody.innerHTML = '';
+}
+
+function appendDebugRow(i, visIdx, audIdx) {
+    if (!state.debug || !debugTableBody || !state.sequences) return;
+    const letters = (state.letters || 'CHKLQSRT').toLowerCase();
+    const letter = letters[audIdx % letters.length];
+    const vMatch = isMatch(state.sequences.visual, i, state.n);
+    const aMatch = isMatch(state.sequences.audio, i, state.n);
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${i + 1}</td>
+      <td>${visIdx}</td>
+      <td>${audIdx}</td>
+      <td>${letter.toUpperCase()}</td>
+      <td>${vMatch ? '✓' : ''}</td>
+      <td>${aMatch ? '✓' : ''}</td>
+    `;
+    debugTableBody.appendChild(tr);
+}
+
+function rebuildDebugTableFromState() {
+    if (!state.sequences || !debugTableBody) return;
+    resetDebugTable();
+    const upto = Math.max(-1, Math.min(state.trialIndex, RUN_LEN - 1));
+    for (let i = 0; i <= upto; i++) {
+        const visIdx = state.sequences.visual[i];
+        const audIdx = state.sequences.audio[i];
+        // Force append even if state.debug gate is present
+        const letters = (state.letters || 'CHKLQSRT').toLowerCase();
+        const letter = letters[audIdx % letters.length];
+        const vMatch = isMatch(state.sequences.visual, i, state.n);
+        const aMatch = isMatch(state.sequences.audio, i, state.n);
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${i + 1}</td>
+          <td>${visIdx}</td>
+          <td>${audIdx}</td>
+          <td>${letter.toUpperCase()}</td>
+          <td>${vMatch ? '✓' : ''}</td>
+          <td>${aMatch ? '✓' : ''}</td>
+        `;
+        debugTableBody.appendChild(tr);
+    }
+}

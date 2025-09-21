@@ -5,7 +5,7 @@ set -euo pipefail
 # Output: WAV files in src/assets/letters usable by the Tauri frontend.
 
 VOICE=${VOICE:-Alex}
-RATE=${RATE:-200}        # words per minute; adjust if needed
+RATE=${RATE:-120}        # words per minute; adjust if needed
 SAMPLE_RATE=${SAMPLE_RATE:-44100}
 
 ROOT_DIR=$(cd -- "${0:a:h}/.." && pwd)
