@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="stylesheet" href="styles.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dual N-Back</title>
+    <script type="module" src="/main.js" defer></script>
+  </head>
+
+  <body>
+    <div class="app">
+      <header class="toolbar">
+        <div class="controls-left">
+          <label>N
+            <input id="n-input" type="number" min="1" max="8" value="2" />
+          </label>
+          <label>Seed
+            <input id="seed-input" type="text" placeholder="e.g. 123456 or 0xDEADBEEF" />
+          </label>
+          <button id="random-seed-btn" title="Randomize seed">🎲</button>
+        </div>
+        <div class="controls-center">
+          <button id="start-btn" class="primary">Start</button>
+          <button id="stop-btn" disabled>Stop</button>
+        </div>
+        <div class="controls-right">
+          <label>Replay
+            <select id="replay-select">
+              <option value="">Recent runs…</option>
+            </select>
+          </label>
+        </div>
+      </header>
+
+      <main class="stage">
+        <div id="grid" class="grid">
+          <div class="cell" data-idx="0"></div>
+          <div class="cell" data-idx="1"></div>
+          <div class="cell" data-idx="2"></div>
+          <div class="cell" data-idx="3"></div>
+          <div class="cell" data-idx="4"></div>
+          <div class="cell" data-idx="5"></div>
+          <div class="cell" data-idx="6"></div>
+          <div class="cell" data-idx="7"></div>
+          <div class="cell" data-idx="8"></div>
+        </div>
+      </main>
+
+      <section class="status">
+        <div>Trial: <span id="trial-label">0</span>/20</div>
+        <div>Seed: <span id="seed-label">—</span></div>
+        <div>N: <span id="n-label">2</span></div>
+        <div class="scores">
+          👁 <span id="score-visual">0</span> | 👂 <span id="score-audio">0</span>
+        </div>
+      </section>
+
+      <footer class="response-bar">
+        <button id="eyes-btn" class="eyes" title="Eyes (A or Left Arrow)">👁 Eyes</button>
+        <button id="ears-btn" class="ears" title="Ears (D or Right Arrow, L)">👂 Ears</button>
+      </footer>
+    </div>
+  </body>
+  
+</html>
