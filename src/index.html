@@ -5,6 +5,8 @@
     <link rel="stylesheet" href="styles.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Dual N-Back</title>
+    <!-- Optional: Chart.js (local vendor copy). If missing, the app falls back to a basic canvas chart. -->
+    <script src="assets/vendor/chart.umd.js" defer></script>
     <script type="module" src="/main.js" defer></script>
   </head>
 
@@ -74,7 +76,7 @@
           <h2>Scoreboard</h2>
         </div>
         <div class="scoreboard-chart">
-          <canvas id="score-chart" height="120"></canvas>
+           <canvas id="score-chart"></canvas>
         </div>
         <div class="scoreboard-table-wrapper">
           <table class="scoreboard-table">

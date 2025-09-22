@@ -260,12 +260,17 @@ footer.response-bar {
     padding: clamp(6px, 1.5vw, 12px) clamp(8px, 2vw, 16px);
 }
 
+.scoreboard-chart {
+    /* Let the chart area scale with viewport while leaving room for the table */
+    min-height: 220px;
+    height: clamp(220px, 36vh, 520px);
+}
+
 .scoreboard-chart canvas,
 #score-chart {
-    width: 100%;
-    height: auto;
-    max-height: 32vh;
-    /* keep visible on smaller screens */
+    width: 100% !important;
+    height: 100% !important;
+    display: block;
 }
 
 .scoreboard-table-wrapper {
@@ -300,10 +305,13 @@ footer.response-bar {
 }
 
 
-/* Only show Start/Stop on Play view */
+/* Show Start/Stop only on Play view, but keep layout stable on other views */
 .view-scores .controls-center,
 .view-config .controls-center {
-    display: none;
+    visibility: hidden;
+    /* hide buttons but preserve space */
+    pointer-events: none;
+    /* prevent interaction while hidden */
 }
 
 .ghost:active {
@@ -456,8 +464,18 @@ footer.response-bar {
 }
 
 .top-nav button[aria-pressed="true"] {
-    display: none;
-    /* hide the active view's button */
+    /* Keep it visible, highlight, and make it non-interactive */
+    pointer-events: none;
+    cursor: default;
+    color: var(--text);
+    border-color: var(--accent);
+    background-color: rgba(20, 184, 166, 0.12);
+    box-shadow: 0 0 0 3px var(--ring);
+}
+
+.top-nav button[disabled] {
+    pointer-events: none;
+    opacity: 0.9;
 }
 
 /* Views */

@@ -259,6 +259,8 @@ let state = {
     // Rust engine integration
     useRust: isTauri,
     lastSnapshot: null,
+    // Chart.js instance for scoreboard (if loaded)
+    _scoreChart: null,
 };
 
 function setRunning(running) {
@@ -710,6 +712,106 @@ function renderRunsTable(runs) {
 function renderTrendChart(runs) {
     const canvas = document.getElementById('score-chart');
     if (!canvas) return;
+    // If Chart.js is available, render a polished chart; otherwise fallback to basic canvas
+    if (window.Chart) {
+        // Detect whether a time adapter is available for Chart.js
+        const hasTimeAdapter = !!(window.Chart._adapters && window.Chart._adapters._date && typeof window.Chart._adapters._date.parse === 'function');
+
+        // Build data series and labels
+        const rawDates = runs.map((r, i) => new Date(r.ts || Date.now() - i * 1000));
+        const labels = hasTimeAdapter
+            ? rawDates
+            : runs.map((r) => {
+                const d = new Date(r.ts || Date.now());
+                // Short, locale-friendly label without relying on an adapter
+                return d.toLocaleDateString(undefined, { month: 'short', day: '2-digit' }) + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+            });
+        const totals = runs.map(r => r.total ?? ((r.vp ?? r.v ?? 0) + (r.ap ?? r.a ?? 0)));
+        const visuals = runs.map(r => (r.vp ?? r.v ?? 0));
+        const audios = runs.map(r => (r.ap ?? r.a ?? 0));
+
+        const data = {
+            labels,
+            datasets: [
+                {
+                    label: 'Total',
+                    data: totals,
+                    borderColor: 'rgba(20,184,166,0.95)',
+                    backgroundColor: 'rgba(20,184,166,0.2)',
+                    tension: 0.25,
+                    borderWidth: 2,
+                    pointRadius: 2.5,
+                },
+                {
+                    label: 'Visual',
+                    data: visuals,
+                    borderColor: 'rgba(59,130,246,0.9)',
+                    backgroundColor: 'rgba(59,130,246,0.15)',
+                    tension: 0.25,
+                    borderWidth: 1.5,
+                    pointRadius: 2,
+                },
+                {
+                    label: 'Audio',
+                    data: audios,
+                    borderColor: 'rgba(234,88,12,0.9)',
+                    backgroundColor: 'rgba(234,88,12,0.15)',
+                    tension: 0.25,
+                    borderWidth: 1.5,
+                    pointRadius: 2,
+                },
+            ],
+        };
+
+        // Create or update existing chart instance
+        if (state._scoreChart) {
+            state._scoreChart.data = data;
+            state._scoreChart.update();
+            return;
+        }
+
+        const ctx = canvas.getContext('2d');
+        state._scoreChart = new window.Chart(ctx, {
+            type: 'line',
+            data,
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: true, position: 'top' },
+                    tooltip: { mode: 'index', intersect: false },
+                    title: { display: false },
+                },
+                interaction: { mode: 'nearest', axis: 'x', intersect: false },
+                scales: {
+                    x: hasTimeAdapter
+                        ? {
+                            type: 'time',
+                            time: { unit: 'minute', tooltipFormat: 'PP p' },
+                            ticks: { color: 'rgba(75,85,99,0.9)' },
+                            grid: { color: 'rgba(148,163,184,0.2)' },
+                        }
+                        : {
+                            type: 'category',
+                            ticks: { color: 'rgba(75,85,99,0.9)' },
+                            grid: { color: 'rgba(148,163,184,0.2)' },
+                        },
+                    y: {
+                        beginAtZero: true,
+                        ticks: { color: 'rgba(75,85,99,0.9)' },
+                        grid: { color: 'rgba(148,163,184,0.2)' },
+                    },
+                },
+            },
+        });
+        // Ensure initial resize after becoming visible
+        setTimeout(() => { try { state._scoreChart && state._scoreChart.resize(); } catch { } }, 0);
+        // Listen to window resizes to fill width/height
+        window.addEventListener('resize', () => { try { state._scoreChart && state._scoreChart.resize(); } catch { } });
+        return;
+    }
+
+    // Fallback: existing lightweight canvas renderer
     const ctx = canvas.getContext('2d');
     const dpr = window.devicePixelRatio || 1;
     const cssWidth = canvas.clientWidth || 600;
@@ -725,7 +827,6 @@ function renderTrendChart(runs) {
     const padX = 8, padY = 8;
     const W = cssWidth - padX * 2, H = cssHeight - padY * 2;
 
-    // axes (light teal)
     ctx.strokeStyle = 'rgba(20,184,166,0.6)';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -735,7 +836,6 @@ function renderTrendChart(runs) {
     ctx.lineTo(padX, padY + H);
     ctx.stroke();
 
-    // line path
     ctx.strokeStyle = 'rgba(20,184,166,0.9)';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -746,7 +846,6 @@ function renderTrendChart(runs) {
     });
     ctx.stroke();
 
-    // points
     ctx.fillStyle = 'rgba(20,184,166,0.9)';
     totals.forEach((t, i) => {
         const x = padX + (i / Math.max(1, totals.length - 1)) * W;
@@ -880,8 +979,15 @@ window.addEventListener('DOMContentLoaded', () => {
     if (navScoresBtn) navScoresBtn.addEventListener('click', () => {
         if (appEl) appEl.classList.add('view-scores');
         if (appEl) appEl.classList.remove('view-config');
+        // Recreate the chart when entering Scores to ensure it measures visible width
+        if (state._scoreChart) {
+            try { state._scoreChart.destroy(); } catch { }
+            state._scoreChart = null;
+        }
         renderScoreboard();
         updateViewToggleButtons();
+        // Resize chart after view becomes visible
+        setTimeout(() => { try { state._scoreChart && state._scoreChart.resize(); } catch { } }, 0);
     });
     if (navConfigBtn) navConfigBtn.addEventListener('click', () => {
         if (appEl) appEl.classList.add('view-config');
