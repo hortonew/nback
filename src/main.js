@@ -52,6 +52,9 @@ class AudioEngine {
         this.buffers = new Map(); // key: 'a'..'z' -> AudioBuffer
         this.useLetters = true;   // try spoken letters first (samples or TTS)
         this.synth = (typeof window !== 'undefined' ? window.speechSynthesis : null);
+        // Prefer to avoid TTS on Android/mobile WebViews where it's unreliable
+        const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+        this.allowTTS = !/Android|Mobile/i.test(ua);
     }
     ensure() {
         if (!this.ctx) {
@@ -59,6 +62,17 @@ class AudioEngine {
             this.gain = this.ctx.createGain();
             this.gain.gain.value = 0.25;
             this.gain.connect(this.ctx.destination);
+        }
+    }
+    async resume() {
+        this.ensure();
+        try {
+            if (this.ctx && this.ctx.state === 'suspended') {
+                await this.ctx.resume();
+                // console.debug('AudioContext resumed');
+            }
+        } catch (e) {
+            console.warn('AudioContext resume failed:', e);
         }
     }
     indexToLetter(index) {
@@ -106,7 +120,13 @@ class AudioEngine {
     }
     speakLetter(letter) {
         try {
+            if (!this.allowTTS) return false;
             if (!this.synth || typeof SpeechSynthesisUtterance === 'undefined') return false;
+            const voices = (typeof this.synth.getVoices === 'function') ? (this.synth.getVoices() || []) : [];
+            if (!voices || voices.length === 0) {
+                // voices not ready/available; avoid claiming success so we can fallback
+                return false;
+            }
             // Cancel any in-flight utterances to avoid overlap
             try { this.synth.cancel(); } catch { /* noop */ }
             const u = new SpeechSynthesisUtterance(String(letter || '').toUpperCase());
@@ -139,6 +159,7 @@ class AudioEngine {
         osc.onended = () => { osc.disconnect(); amp.disconnect(); };
     }
     async playLetterIndex(index) {
+        await this.resume();
         const letter = this.indexToLetter(index);
         if (this.useLetters) {
             // Try local sample first
@@ -188,7 +209,8 @@ let trialLabel, seedLabel, nLabel, scoreVisualEl, scoreAudioEl;
 let lettersInput;
 let eyesBtn, earsBtn;
 let gridCells = [];
-let playViewBtn, scoresViewBtn, appEl;
+let appEl;
+let navPlayBtn, navScoresBtn, navConfigBtn;
 let stageEl, gridEl;
 let debugToggle, debugTableBody;
 
@@ -593,15 +615,17 @@ function flashElement(el, className, ms = 180) {
     setTimeout(() => el.classList.remove(className), ms);
 }
 
-// History & timeline: prefer Rust engine, fallback to localStorage for JS mode
+// History & timeline: try Tauri backend when available; fallback to localStorage
 const HISTORY_KEY = 'nback_runs_v1';
 async function loadHistory() {
-    if (state.useRust) {
+    const canInvoke = !!(window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === 'function');
+    if (canInvoke) {
         try {
             const list = await tauriInvoke('get_history');
             return Array.isArray(list) ? list : [];
-        } catch (e) { console.warn('get_history failed', e); }
-        return [];
+        } catch (e) {
+            console.warn('get_history failed, falling back to local storage:', e);
+        }
     }
     try {
         const raw = localStorage.getItem(HISTORY_KEY);
@@ -768,37 +792,56 @@ window.addEventListener('DOMContentLoaded', () => {
     eyesBtn = document.querySelector('#eyes-btn');
     earsBtn = document.querySelector('#ears-btn');
     gridCells = Array.from(document.querySelectorAll('.cell'));
-    playViewBtn = document.querySelector('#play-view-btn');
-    scoresViewBtn = document.querySelector('#scores-view-btn');
+    navPlayBtn = document.querySelector('#nav-play-btn');
+    navScoresBtn = document.querySelector('#nav-scores-btn');
+    navConfigBtn = document.querySelector('#nav-config-btn');
     appEl = document.querySelector('.app');
     stageEl = document.querySelector('.stage');
     gridEl = document.getElementById('grid');
     debugToggle = document.querySelector('#debug-toggle');
     debugTableBody = document.querySelector('#debug-table-body');
 
+    // Initial history load; add light retries in case Tauri initialization races
     refreshReplaySelect();
     renderScoreboard();
+    setTimeout(() => { refreshReplaySelect(); renderScoreboard(); }, 300);
+    setTimeout(() => { refreshReplaySelect(); renderScoreboard(); }, 1000);
     randomizeSeedField();
     updateStatus();
 
-    // Preload letters in the background (non-blocking)
-    (async () => {
+    // Prepare to unlock/resume audio on first interaction
+    const unlockOnce = async () => {
+        document.removeEventListener('pointerdown', unlockOnce);
+        document.removeEventListener('touchstart', unlockOnce);
+        document.removeEventListener('keydown', unlockOnce);
+        await audioEngine.resume();
+    };
+    document.addEventListener('pointerdown', unlockOnce, { passive: true });
+    document.addEventListener('touchstart', unlockOnce, { passive: true });
+    document.addEventListener('keydown', unlockOnce);
+
+    // Defer preloading until after user presses Start (reduces autoplay policy issues)
+    async function preloadLettersAsync() {
         try {
+            await audioEngine.resume();
             const allowed = (state.letters || 'CHKLQSRT').toLowerCase();
             const letters = allowed.split('');
             for (const l of letters) {
                 // fire and forget; wait a tiny tick between to avoid burst
-                audioEngine.loadBuffer(l);
+                audioEngine.loadBuffer(l).catch(() => { });
                 await new Promise(r => setTimeout(r, 5));
             }
         } catch { }
-    })();
+    }
 
     function updateViewToggleButtons() {
-        if (!playViewBtn || !scoresViewBtn || !appEl) return;
-        const onScores = appEl.classList.contains('view-scores');
-        playViewBtn.setAttribute('aria-pressed', onScores ? 'false' : 'true');
-        scoresViewBtn.setAttribute('aria-pressed', onScores ? 'true' : 'false');
+        if (!appEl) return;
+        const isScores = appEl.classList.contains('view-scores');
+        const isConfig = appEl.classList.contains('view-config');
+        const isPlay = !isScores && !isConfig;
+        if (navPlayBtn) navPlayBtn.setAttribute('aria-pressed', isPlay ? 'true' : 'false');
+        if (navScoresBtn) navScoresBtn.setAttribute('aria-pressed', isScores ? 'true' : 'false');
+        if (navConfigBtn) navConfigBtn.setAttribute('aria-pressed', isConfig ? 'true' : 'false');
     }
 
     // Fit grid to available stage size (square) so it visibly scales with window
@@ -829,24 +872,27 @@ window.addEventListener('DOMContentLoaded', () => {
         window.addEventListener('orientationchange', fitGrid);
     }
 
-    if (playViewBtn) {
-        playViewBtn.addEventListener('click', () => {
-            if (appEl) appEl.classList.remove('view-scores');
-            updateViewToggleButtons();
-            setTimeout(() => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fitGrid) : fitGrid()), 0);
-        });
-    }
-    if (scoresViewBtn) {
-        scoresViewBtn.addEventListener('click', () => {
-            if (appEl) appEl.classList.add('view-scores');
-            renderScoreboard();
-            updateViewToggleButtons();
-        });
-    }
+    if (navPlayBtn) navPlayBtn.addEventListener('click', () => {
+        if (appEl) appEl.classList.remove('view-scores', 'view-config');
+        updateViewToggleButtons();
+        setTimeout(() => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fitGrid) : fitGrid()), 0);
+    });
+    if (navScoresBtn) navScoresBtn.addEventListener('click', () => {
+        if (appEl) appEl.classList.add('view-scores');
+        if (appEl) appEl.classList.remove('view-config');
+        renderScoreboard();
+        updateViewToggleButtons();
+    });
+    if (navConfigBtn) navConfigBtn.addEventListener('click', () => {
+        if (appEl) appEl.classList.add('view-config');
+        if (appEl) appEl.classList.remove('view-scores');
+        updateViewToggleButtons();
+    });
 
     updateViewToggleButtons();
 
-    startBtn.addEventListener('click', () => {
+    startBtn.addEventListener('click', async () => {
+        await audioEngine.resume();
         const n = Number(nInput.value);
         const seedVal = seedInput.value || seedLabel.textContent;
         // sanitize letters input (A–Z, unique)
@@ -854,13 +900,16 @@ window.addEventListener('DOMContentLoaded', () => {
         const cleaned = raw.replace(/[^A-Z]/g, '');
         const unique = Array.from(new Set((cleaned || 'CHKLQSRT').split('')));
         state.letters = unique.join('');
-        // Ensure we're on the Play view when starting a run
-        if (appEl) appEl.classList.remove('view-scores');
+        // Switch to Play view when starting a run
+        if (appEl) appEl.classList.remove('view-scores', 'view-config');
         updateViewToggleButtons();
         startRun(seedVal, n);
+        // kick off background preload after run starts
+        preloadLettersAsync();
     });
     stopBtn.addEventListener('click', stopRun);
-    randomSeedBtn.addEventListener('click', () => {
+    randomSeedBtn.addEventListener('click', async () => {
+        await audioEngine.resume();
         randomizeSeedField();
     });
     replaySelect.addEventListener('change', () => {
@@ -871,19 +920,23 @@ window.addEventListener('DOMContentLoaded', () => {
             if (opt.dataset.letters && lettersInput) lettersInput.value = opt.dataset.letters;
         }
     });
-    eyesBtn.addEventListener('click', () => handleResponse('visual'));
-    earsBtn.addEventListener('click', () => handleResponse('audio'));
-    window.addEventListener('keydown', onKey);
+    eyesBtn.addEventListener('click', async () => { await audioEngine.resume(); handleResponse('visual'); });
+    earsBtn.addEventListener('click', async () => { await audioEngine.resume(); handleResponse('audio'); });
+    window.addEventListener('keydown', async (e) => { await audioEngine.resume(); onKey(e); });
 
-    // Debug toggle: default on during dev (http://localhost or file with dev tools)
-    const isDev = location.hostname === 'localhost' || location.protocol === 'http:';
+    // Debug toggle: default off; persist user preference
+    const DEBUG_KEY = 'nback_debug_enabled';
     if (debugToggle) {
-        state.debug = isDev;
-        debugToggle.checked = state.debug;
+        try {
+            const saved = localStorage.getItem(DEBUG_KEY);
+            state.debug = saved === '1' ? true : false;
+        } catch { state.debug = false; }
+        debugToggle.checked = !!state.debug;
         updateDebugPanelVisibility();
         if (state.debug) rebuildDebugTimeline();
         debugToggle.addEventListener('change', () => {
             state.debug = !!debugToggle.checked;
+            try { localStorage.setItem(DEBUG_KEY, state.debug ? '1' : '0'); } catch { }
             updateDebugPanelVisibility();
             if (state.debug) {
                 rebuildDebugTimeline();

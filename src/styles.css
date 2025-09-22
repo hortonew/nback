@@ -43,7 +43,7 @@ body {
     /* prevent initial horizontal scrollbar on macOS */
 }
 
-/* Compact headings so they don't dominate vertical space */
+/* Compact headings */
 h1,
 h2,
 h3 {
@@ -63,8 +63,8 @@ h3 {
     height: 100dvh;
     min-height: 100vh;
     display: grid;
-    /* Allow the stage to actually shrink within the available space */
     grid-template-rows: auto minmax(0, 1fr) auto auto;
+    /* let stage shrink */
     overflow-x: hidden;
     /* avoid page-level horizontal scroll */
 }
@@ -77,8 +77,8 @@ h3 {
     align-items: center;
     justify-content: space-between;
     gap: clamp(6px, 1.5vw, 12px);
-    /* Respect mobile safe areas */
     padding: clamp(6px, 1.4vw, 10px) clamp(8px, 2vw, 14px);
+    /* respect safe areas below */
 }
 
 .toolbar {
@@ -88,7 +88,7 @@ h3 {
     box-sizing: border-box;
     width: 100%;
     flex-wrap: wrap;
-    /* avoid right-edge clipping by allowing wrap */
+    /* allow wrap */
 }
 
 .status {
@@ -97,7 +97,7 @@ h3 {
     border-bottom: 1px solid var(--border);
     font-size: 0.9rem;
     flex-wrap: wrap;
-    /* allow wrap to avoid overflow */
+    /* allow wrap */
 }
 
 .response-bar {
@@ -121,12 +121,10 @@ label {
     color: var(--muted);
     font-size: 0.95em;
     min-width: 0;
-    /* avoid forcing overflow */
 }
 
 /* Stage & Grid */
 .stage {
-    /* Use flex so the grid can size to available height */
     display: flex;
     align-items: center;
     justify-content: center;
@@ -135,7 +133,6 @@ label {
 }
 
 .grid {
-    /* Keep it square and fit within the stage on any screen. Remove fixed px cap */
     width: min(94vmin, 86vh, 100%);
     height: auto;
     max-width: 100%;
@@ -197,7 +194,6 @@ select {
     border: 1px solid var(--border);
     padding: clamp(0.35em, 0.6vw, 0.5em) clamp(0.6em, 1.2vw, 0.9em);
     font-size: 0.95em;
-    /* inherits base fluid size */
     font-weight: 500;
     font-family: inherit;
     color: var(--text);
@@ -212,14 +208,12 @@ input::placeholder {
 
 button {
     cursor: pointer;
-    /* Ensure comfortable tap targets on touch devices */
     min-height: 36px;
 }
 
 button:hover {
     border-color: var(--accent);
     background-color: #12333a;
-    /* subtle teal tint */
 }
 
 button:active {
@@ -259,7 +253,7 @@ footer.response-bar {
     grid-template-columns: 1fr 1fr;
 }
 
-/* Make the scoreboard content adapt and avoid overflow */
+/* Scoreboard */
 .scoreboard-header,
 .scoreboard-chart,
 .scoreboard-table-wrapper {
@@ -292,28 +286,7 @@ footer.response-bar {
     border-bottom: 1px solid var(--border);
 }
 
-/* View toggle: scoreboard as separate screen */
-.scoreboard {
-    display: none;
-}
-
-.view-scores .scoreboard {
-    display: block;
-}
-
-.view-scores .stage {
-    display: none;
-}
-
-.view-scores .response-bar {
-    display: none;
-}
-
-.view-scores .status {
-    display: none;
-}
-
-/* Ghost buttons for view toggle */
+/* Ghost buttons for nav */
 .ghost {
     background: transparent;
     color: var(--muted);
@@ -326,12 +299,19 @@ footer.response-bar {
     background-color: transparent;
 }
 
+
+/* Only show Start/Stop on Play view */
+.view-scores .controls-center,
+.view-config .controls-center {
+    display: none;
+}
+
 .ghost:active {
     color: var(--text);
     border-color: var(--accent-700);
 }
 
-/* Compact specific control widths to prevent toolbar overflow */
+/* Compact control widths */
 #n-input {
     width: 4ch;
 }
@@ -388,7 +368,6 @@ footer.response-bar {
     font-variant-numeric: tabular-nums;
     font-size: 0.95rem;
     table-layout: fixed;
-    /* keep within container */
 }
 
 .debug-table th,
@@ -410,7 +389,7 @@ footer.response-bar {
     background: rgba(255, 255, 255, 0.02);
 }
 
-/* Responsive toolbar layout for smaller screens */
+/* Responsive toolbar layout */
 @media (max-width: 900px) {
     .toolbar {
         flex-wrap: wrap;
@@ -419,7 +398,6 @@ footer.response-bar {
 
     .controls-center {
         order: -1;
-        /* Bring Start/Stop to the first row */
         width: 100%;
         justify-content: center;
     }
@@ -438,7 +416,7 @@ footer.response-bar {
     }
 }
 
-/* Extra small phones: tighten paddings and stack more aggressively */
+/* Extra small phones */
 @media (max-width: 600px) {
     .status {
         font-size: 0.85rem;
@@ -468,5 +446,136 @@ footer.response-bar {
 @media (max-width: 420px) {
     footer.response-bar {
         grid-template-columns: 1fr;
+    }
+}
+
+/* Top nav */
+.top-nav {
+    display: flex;
+    gap: 8px;
+}
+
+.top-nav button[aria-pressed="true"] {
+    display: none;
+    /* hide the active view's button */
+}
+
+/* Views */
+.scoreboard,
+.config {
+    display: none;
+}
+
+.view-play .scoreboard,
+.view-play .config {
+    display: none;
+}
+
+.view-scores .stage,
+.view-scores .response-bar,
+.view-scores .status,
+.view-scores .config {
+    display: none;
+}
+
+.view-scores .scoreboard {
+    display: block;
+}
+
+.view-config .stage,
+.view-config .response-bar,
+.view-config .status,
+.view-config .scoreboard {
+    display: none;
+}
+
+.view-config .config {
+    display: block;
+}
+
+/* Config view */
+.config {
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    padding: clamp(10px, 2.4vw, 18px);
+}
+
+.config-header h2 {
+    margin: 0 0 6px 0;
+}
+
+.config-hint {
+    margin: 0 0 12px 0;
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+
+.config-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 14px;
+}
+
+.config-row {
+    display: grid;
+    grid-template-columns: 160px 1fr;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 0;
+}
+
+.config-row label {
+    color: var(--muted);
+}
+
+/* Inline Seed input + Randomize button */
+.config-inline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.config-inline input[type="text"] {
+    flex: 0 1 clamp(240px, 40vw, 420px);
+}
+
+.config-inline button {
+    flex: 0 0 auto;
+    min-width: 120px;
+}
+
+.config-row input[type="text"],
+.config-row input[type="number"],
+.config-row select {
+    width: 100%;
+}
+
+.config-row button {
+    width: auto;
+    justify-self: start;
+    padding-left: 0.9em;
+    padding-right: 0.9em;
+}
+
+.config-row input[type="text"],
+.config-row input[type="number"],
+.config-row select,
+.config-row button {
+    min-height: 40px;
+}
+
+.config-row input[type="checkbox"] {
+    width: auto;
+    min-height: 0;
+    transform: translateY(1px);
+}
+
+@media (max-width: 600px) {
+    .config-row {
+        grid-template-columns: 1fr;
+    }
+
+    .config-row label {
+        margin-bottom: 4px;
     }
 }

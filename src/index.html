@@ -11,36 +11,16 @@
   <body>
     <div class="app">
       <header class="toolbar">
-        <div class="controls-left">
-          <label>N
-            <input id="n-input" type="number" min="1" max="8" value="2" />
-          </label>
-          <label>Seed
-            <input id="seed-input" type="text" placeholder="e.g. 123456 or 0xDEADBEEF" />
-          </label>
-          <label>Letters
-            <input id="letters-input" type="text" placeholder="e.g. CHKLQSRT" title="Allowed letters (A–Z), defaults to CHKLQSRT" />
-          </label>
-          <button id="random-seed-btn" title="Randomize seed">🎲</button>
-        </div>
+        <nav class="top-nav" aria-label="Views">
+          <button id="nav-play-btn" class="ghost" title="Play view">Play</button>
+          <button id="nav-scores-btn" class="ghost" title="Scores view">Scores</button>
+          <button id="nav-config-btn" class="ghost" title="Config view">Config</button>
+        </nav>
         <div class="controls-center">
           <button id="start-btn" class="primary">Start</button>
           <button id="stop-btn" disabled>Stop</button>
         </div>
-        <div class="controls-right">
-          <label>Replay
-            <select id="replay-select">
-              <option value="">Recent runs…</option>
-            </select>
-          </label>
-          <div class="view-toggle">
-            <button id="play-view-btn" class="ghost" title="Play view">Play</button>
-            <button id="scores-view-btn" class="ghost" title="Scores view">Scores</button>
-          </div>
-          <label class="debug-toggle" title="Show debug timeline (dev)">
-            <input type="checkbox" id="debug-toggle" /> Debug
-          </label>
-        </div>
+        <div class="controls-right"></div>
       </header>
 
       <main class="stage">
@@ -111,6 +91,40 @@
             </thead>
             <tbody id="runs-table-body"></tbody>
           </table>
+        </div>
+      </section>
+
+      <section class="config" aria-labelledby="config-title">
+        <div class="config-header">
+          <h2 id="config-title">Configuration</h2>
+          <p class="config-hint">Set your N, seed, and letter set. Pick a recent run to replay.</p>
+        </div>
+        <div class="config-grid">
+          <div class="config-row">
+            <label for="n-input">N</label>
+            <input id="n-input" type="number" min="1" max="8" value="2" />
+          </div>
+          <div class="config-row">
+            <label for="seed-input">Seed</label>
+            <div class="config-inline">
+              <input id="seed-input" type="text" placeholder="e.g. 123456 or 0xDEADBEEF" />
+              <button id="random-seed-btn" title="Randomize seed">🎲 Randomize</button>
+            </div>
+          </div>
+          <div class="config-row">
+            <label for="letters-input">Letters</label>
+            <input id="letters-input" type="text" placeholder="e.g. CHKLQSRT" title="Allowed letters (A–Z), defaults to CHKLQSRT" />
+          </div>
+          <div class="config-row">
+            <label for="replay-select">Replay</label>
+            <select id="replay-select">
+              <option value="">Recent runs…</option>
+            </select>
+          </div>
+          <div class="config-row">
+            <label class="debug-toggle" for="debug-toggle">Debug</label>
+            <input type="checkbox" id="debug-toggle" />
+          </div>
         </div>
       </section>
 

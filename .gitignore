@@ -26,6 +26,8 @@ dist-ssr
 # Generated
 src/assets/letters/*
 *.wav
+src-tauri/gen/
+src-tauri/nback_history.json
 
 TODO.md
 README.md

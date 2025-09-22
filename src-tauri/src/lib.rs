@@ -5,6 +5,9 @@
 //! calls into these commands to drive the game loop.
 
 use serde::{Deserialize, Serialize};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 // ----- RNG -----
@@ -173,6 +176,52 @@ impl Default for Engine {
             miss_v: 0,
             miss_a: 0,
             history: Vec::new(),
+        }
+    }
+}
+
+// ----- Persistence (history on disk) -----
+fn history_path() -> Option<PathBuf> {
+    let proj = directories::ProjectDirs::from("com", "nback", "nback")?;
+    let mut p = proj.data_dir().to_path_buf();
+    p.push("nback_history.json");
+    Some(p)
+}
+
+fn load_history_from_disk() -> Vec<RunRecord> {
+    // Primary location: per-user data dir
+    if let Some(p) = history_path() {
+        if let Ok(mut f) = File::open(&p) {
+            let mut s = String::new();
+            if f.read_to_string(&mut s).is_ok() {
+                if let Ok(v) = serde_json::from_str::<Vec<RunRecord>>(&s) {
+                    return v;
+                }
+            }
+        }
+    }
+    // Fallback: local working directory (useful for dev/migration)
+    let local = Path::new("nback_history.json");
+    if let Ok(mut f) = File::open(local) {
+        let mut s = String::new();
+        if f.read_to_string(&mut s).is_ok() {
+            if let Ok(v) = serde_json::from_str::<Vec<RunRecord>>(&s) {
+                return v;
+            }
+        }
+    }
+    Vec::new()
+}
+
+fn save_history_to_disk(list: &[RunRecord]) {
+    if let Some(p) = history_path() {
+        if let Some(parent) = p.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(mut f) = OpenOptions::new().create(true).truncate(true).write(true).open(&p) {
+            if let Ok(json) = serde_json::to_string_pretty(list) {
+                let _ = f.write_all(json.as_bytes());
+            }
         }
     }
 }
@@ -449,7 +498,12 @@ fn end_trial(state: tauri::State<SharedEngine>) -> Result<(), String> {
 /// Finish the run, snapshot scores, record history, and reset engine state.
 fn finish_run(state: tauri::State<SharedEngine>) -> Result<ScoreSummary, String> {
     let mut eng = state.lock().map_err(|_| "state poisoned")?;
-    Ok(eng.finish())
+    let summary = eng.finish();
+    // persist history to disk
+    let hist = eng.history.clone();
+    drop(eng);
+    save_history_to_disk(&hist);
+    Ok(summary)
 }
 
 #[tauri::command]
@@ -471,6 +525,12 @@ fn get_history(state: tauri::State<SharedEngine>) -> Result<Vec<RunRecord>, Stri
 fn clear_history(state: tauri::State<SharedEngine>) -> Result<(), String> {
     let mut eng = state.lock().map_err(|_| "state poisoned")?;
     eng.history.clear();
+    // also clear persisted file
+    drop(eng);
+    if let Some(p) = history_path() {
+        let _ = fs::remove_file(p);
+    }
+    let _ = fs::remove_file("nback_history.json");
     Ok(())
 }
 
@@ -511,7 +571,10 @@ fn get_timeline(state: tauri::State<SharedEngine>) -> Result<Vec<TrialSnapshot>,
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let engine: SharedEngine = Arc::new(Mutex::new(Engine::default()));
+    let mut initial = Engine::default();
+    // Load history from disk at startup
+    initial.history = load_history_from_disk();
+    let engine: SharedEngine = Arc::new(Mutex::new(initial));
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .manage(engine)
