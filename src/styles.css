@@ -221,6 +221,48 @@ button:active {
     background-color: #0f2a2f;
 }
 
+/* Make Stop clearly disabled when game isn't running */
+#stop-btn:disabled {
+    pointer-events: none;
+    /* extra safety even though disabled prevents clicks */
+    cursor: not-allowed;
+    opacity: 0.45;
+    filter: grayscale(55%);
+    color: #86a3ab;
+    background-color: var(--surface-2);
+    border-color: var(--border);
+    box-shadow: none;
+}
+
+#stop-btn:disabled:hover,
+#stop-btn:disabled:active,
+#stop-btn:disabled:focus-visible {
+    background-color: var(--surface-2);
+    border-color: var(--border);
+    box-shadow: none;
+}
+
+/* Make Start (Play) clearly disabled while a run is active */
+#start-btn:disabled {
+    pointer-events: none;
+    cursor: not-allowed;
+    opacity: 0.45;
+    filter: grayscale(55%);
+    color: #86a3ab;
+    /* mute text over primary */
+    background-color: var(--surface-2);
+    border-color: var(--border);
+    box-shadow: none;
+}
+
+#start-btn:disabled:hover,
+#start-btn:disabled:active,
+#start-btn:disabled:focus-visible {
+    background-color: var(--surface-2);
+    border-color: var(--border);
+    box-shadow: none;
+}
+
 input:focus,
 select:focus,
 button:focus-visible {

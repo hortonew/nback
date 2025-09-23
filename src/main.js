@@ -304,7 +304,16 @@ function scheduleSaveConfig() {
 function setRunning(running) {
     state.running = running;
     startBtn.disabled = running;
+    if (startBtn) {
+        startBtn.setAttribute('title', running ? 'Start is disabled during a run' : 'Start a new run');
+        startBtn.setAttribute('aria-disabled', running.toString());
+    }
     stopBtn.disabled = !running;
+    // Clarify state via tooltip and ARIA
+    if (stopBtn) {
+        stopBtn.setAttribute('title', running ? 'Stop the current run' : 'Stop is inactive (no run in progress)');
+        stopBtn.setAttribute('aria-disabled', (!running).toString());
+    }
     nInput.disabled = running;
     seedInput.disabled = running;
     replaySelect.disabled = running;
