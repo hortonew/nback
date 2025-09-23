@@ -263,6 +263,44 @@ let state = {
     _scoreChart: null,
 };
 
+// Config persistence helpers (via Tauri backend)
+function sanitizeLettersInput(raw) {
+    const cleaned = String(raw || '').toUpperCase().replace(/[^A-Z]/g, '');
+    const unique = Array.from(new Set((cleaned || 'CHKLQSRT').split('')));
+    return unique.join('');
+}
+
+async function loadSavedConfig() {
+    if (!isTauri || !tauriInvoke) return false;
+    try {
+        const cfg = await tauriInvoke('get_saved_config');
+        if (!cfg) return false;
+        if (nInput) nInput.value = String(cfg.n || 2);
+        if (seedInput) seedInput.value = '0x' + ((Number((cfg.seed >>> 0)) >>> 0).toString(16).toUpperCase());
+        if (lettersInput) lettersInput.value = sanitizeLettersInput(cfg.letters || 'CHKLQSRT');
+        state.n = Math.max(1, Math.min(8, Number(cfg.n || 2)));
+        state.seed = toSeed32(cfg.seed >>> 0);
+        state.letters = sanitizeLettersInput(cfg.letters || 'CHKLQSRT');
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+let saveCfgTimer = null;
+function scheduleSaveConfig() {
+    if (!isTauri || !tauriInvoke) return;
+    if (saveCfgTimer) clearTimeout(saveCfgTimer);
+    saveCfgTimer = setTimeout(async () => {
+        try {
+            const nVal = Math.max(1, Math.min(8, Number(nInput && nInput.value || state.n || 2)));
+            const seedVal = toSeed32(seedInput && seedInput.value ? seedInput.value : state.seed || 1);
+            const lettersVal = sanitizeLettersInput(lettersInput && lettersInput.value);
+            await tauriInvoke('save_config', { cfg: { n: nVal, seed: seedVal >>> 0, letters: lettersVal, length: RUN_LEN } });
+        } catch { /* ignore */ }
+    }, 200);
+}
+
 function setRunning(running) {
     state.running = running;
     startBtn.disabled = running;
@@ -900,13 +938,16 @@ window.addEventListener('DOMContentLoaded', () => {
     debugToggle = document.querySelector('#debug-toggle');
     debugTableBody = document.querySelector('#debug-table-body');
 
-    // Initial history load; add light retries in case Tauri initialization races
-    refreshReplaySelect();
-    renderScoreboard();
+    // Load saved config first (if available), then populate history/scoreboard
+    (async () => {
+        const hadSaved = await loadSavedConfig();
+        refreshReplaySelect();
+        renderScoreboard();
+        if (!hadSaved && (!seedInput || !seedInput.value)) randomizeSeedField();
+        updateStatus();
+    })();
     setTimeout(() => { refreshReplaySelect(); renderScoreboard(); }, 300);
     setTimeout(() => { refreshReplaySelect(); renderScoreboard(); }, 1000);
-    randomizeSeedField();
-    updateStatus();
 
     // Prepare to unlock/resume audio on first interaction
     const unlockOnce = async () => {
@@ -1003,9 +1044,8 @@ window.addEventListener('DOMContentLoaded', () => {
         const seedVal = seedInput.value || seedLabel.textContent;
         // sanitize letters input (A–Z, unique)
         const raw = (lettersInput && lettersInput.value ? lettersInput.value : '').toUpperCase();
-        const cleaned = raw.replace(/[^A-Z]/g, '');
-        const unique = Array.from(new Set((cleaned || 'CHKLQSRT').split('')));
-        state.letters = unique.join('');
+        const letters = sanitizeLettersInput(raw);
+        state.letters = letters;
         // Switch to Play view when starting a run
         if (appEl) appEl.classList.remove('view-scores', 'view-config');
         updateViewToggleButtons();
@@ -1024,8 +1064,13 @@ window.addEventListener('DOMContentLoaded', () => {
             seedInput.value = '0x' + (Number(opt.value) >>> 0).toString(16).toUpperCase();
             if (opt.dataset.n) nInput.value = opt.dataset.n;
             if (opt.dataset.letters && lettersInput) lettersInput.value = opt.dataset.letters;
+            scheduleSaveConfig();
         }
     });
+    // Persist config promptly when user edits fields
+    if (nInput) nInput.addEventListener('input', scheduleSaveConfig);
+    if (seedInput) seedInput.addEventListener('input', scheduleSaveConfig);
+    if (lettersInput) lettersInput.addEventListener('input', scheduleSaveConfig);
     eyesBtn.addEventListener('click', async () => { await audioEngine.resume(); handleResponse('visual'); });
     earsBtn.addEventListener('click', async () => { await audioEngine.resume(); handleResponse('audio'); });
     window.addEventListener('keydown', async (e) => { await audioEngine.resume(); onKey(e); });

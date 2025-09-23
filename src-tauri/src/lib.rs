@@ -36,6 +36,8 @@ pub fn run() {
             commands::get_history,
             commands::clear_history,
             commands::get_timeline,
+            commands::get_saved_config,
+            commands::save_config,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
