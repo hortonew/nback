@@ -6,14 +6,18 @@ default:
 dev:
     cargo tauri dev
 
-# Generate spoken letter audio assets (a-z) via macOS 'say'
-letters:
-    chmod +x ./scripts/generate_letters.zsh
-    ./scripts/generate_letters.zsh
-
 # Run Tauri Android development
 android:
-    cargo tauri android dev
+    ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL=1 cargo tauri android dev
+
+# Clean existing android structure in case names or package changed
+android-clean:
+	rm -rf src-tauri/gen/android
+
+android-rebuild:
+    rm -rf src-tauri/gen/android
+    cargo tauri android init
+    @just icon
 
 # Build and run Tauri in release mode (desktop)
 run:
@@ -28,7 +32,6 @@ apk:
 apk-install:
     adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 
-
 # Build and Deploy debug build to android phone over USB
 debug:
     cargo tauri android build --debug
@@ -36,6 +39,7 @@ debug:
 
 # Run tests
 test:
+    # This project will be in src-tauri/Cargo.toml under [package]
     cargo test -p app
 
 # Coverage
@@ -44,4 +48,4 @@ cov:
 
 # Icon generation for all platforms
 icon:
-    cargo tauri icon ./Spaced_Out_Icon_circle.png
+    cargo tauri icon ./icon.png
